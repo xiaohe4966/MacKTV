@@ -13,7 +13,7 @@ struct EngineSmokeTest {
     static func main() {
         let arguments = CommandLine.arguments
         guard arguments.count > 1 else {
-            print("用法: MacKTV-SmokeTest <wav 路径> [smoke|cycle|soak] [分钟数]")
+            print("用法: MacKTV-SmokeTest <wav 路径> [smoke|cycle|replay|soak] [分钟数]")
             exit(2)
         }
         let wavPath = arguments[1]

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (macOS ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 编译并组装 .app
+        run: Scripts/build-app.sh
+
+      - name: 校验 Info.plist 与签名
+        run: |
+          set -euo pipefail
+          APP=build/MacKTV.app
+          plutil -lint "$APP/Contents/Info.plist"
+          plutil -extract NSMicrophoneUsageDescription raw "$APP/Contents/Info.plist"
+          codesign --verify --verbose=2 "$APP"
+          codesign -d --entitlements :- "$APP"
+
+      - name: 生成测试音频
+        run: python3 Scripts/make-test-wav.py
+
+      # 音频自检需要真实的输入设备（GitHub 的 runner 没有音频输入），
+      # 因此这里只做静态校验：确认测试程序能编译、参数与退出码正确。
+      - name: 编译自检程序（不运行音频链路）
+        run: |
+          set -euo pipefail
+          mkdir -p build/smoke-build
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+            -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -O \
+            -module-name MacKTVSmokeTest \
+            Audio/*.swift Music/*.swift Tests/EngineSmokeTest.swift \
+            -o build/smoke-build/MacKTV-SmokeTest
+          output="$(build/smoke-build/MacKTV-SmokeTest 2>&1 || true)"
+          echo "$output"
+          echo "$output" | grep -q "用法"

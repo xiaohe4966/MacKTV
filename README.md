@@ -1,5 +1,9 @@
 # MacKTV 1.0
 
+[![CI](https://github.com/xiaohe4966/MacKTV/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaohe4966/MacKTV/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![macOS](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)
+
 原生 macOS K 歌 / 实时人声混音应用。播放伴奏的同时采集麦克风人声，把两路混合后输出到系统当前音频输出设备。
 
 MVP 1.0 只做稳定可验证的实时音频链路；EQ、混响、降噪、音准修正在界面里明确标注为「规划中」，没有用假数据冒充。
@@ -204,7 +208,9 @@ MacKTV/
 ├── Tests/        EngineSmokeTest.swift
 ├── Resources/    Info.plist, MacKTV.entitlements
 ├── Scripts/      build-app.sh, run-smoke-test.sh, make-test-wav.py
+├── .github/      workflows/ci.yml
 ├── build/        构建产物（MacKTV.app / MacKTV-SmokeTest.app / test-tone.wav）
+├── LICENSE
 └── README.md
 ```
 
@@ -219,3 +225,36 @@ playerNode ─▶ backingMixer ┘
 - 监听开关 = `voiceMixer.outputVolume` 在 0 与人声音量之间切换，不断连节点，避免爆音。
 - 电平在渲染线程上逐帧计算 RMS 与峰值，只做算术、无堆分配、无 UI 更新；界面以 20Hz 读取快照刷新。
 - 削波判定：输出峰值 ≥ 0.999 报警，降到 0.97 以下才解除。
+
+---
+
+## 10. 开源与贡献
+
+仓库：<https://github.com/xiaohe4966/MacKTV>
+
+### 许可
+
+MIT（见 [LICENSE](LICENSE)）。本项目全部音频处理都在本机完成，不上传任何用户音频。
+
+### 贡献流程
+
+1. Fork 后从 `main` 切分支。
+2. 改动后本地跑一遍：
+
+   ```bash
+   Scripts/build-app.sh                 # 编译必须 0 错误 0 警告
+   python3 Scripts/make-test-wav.py
+   Scripts/run-smoke-test.sh build/test-tone.wav smoke
+   Scripts/run-smoke-test.sh build/test-tone.wav cycle
+   Scripts/run-smoke-test.sh build/test-tone.wav replay
+   Scripts/run-smoke-test.sh build/test-tone.wav soak 15   # 可选，耗时 15 分钟
+   ```
+
+3. 提 PR，CI 会在 macOS 14 / 15 上自动编译并校验产物。
+
+> CI 只做编译与产物校验，不跑音频链路——GitHub 的 runner 没有音频输入设备，跑真实音频测试会误报。
+
+### 关于 Xcode 工程
+
+仓库不含 `MacKTV.xcodeproj`：项目最初在**没有安装 Xcode** 的机器上开发，用 `Scripts/build-app.sh`（`swiftc` + 手工组装 `.app` + ad-hoc 签名）构建。装好 Xcode 后可以直接 `open` 构建产物调试，或按上面的脚本继续开发。
+

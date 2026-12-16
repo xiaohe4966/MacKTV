@@ -1,8 +1,13 @@
 import math
+import os
 import struct
+import sys
 import wave
 
-path = "/Users/xiaohe/Documents/Qoder/2026-12-16/a42f54a6/MacKTV/build/test-tone.wav"
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "build", "test-tone.wav")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+
 rate = 44100
 seconds = 10
 amplitude = 0.35
