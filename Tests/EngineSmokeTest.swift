@@ -28,6 +28,8 @@ struct EngineSmokeTest {
                 runSoak(wavPath: wavPath, minutes: minutes)
             case "replay":
                 runReplay(wavPath: wavPath)
+            case "effects":
+                runEffects(wavPath: wavPath)
             default:
                 runSmoke(wavPath: wavPath)
             }
@@ -166,6 +168,77 @@ struct EngineSmokeTest {
         player.stop()
         engine.stop()
         exit(endedOK && replayOK ? 0 : 1)
+    }
+
+    // MARK: - effects
+
+    /// 用播放器做信号源（不碰麦克风），验证效果链的 DSP 行为是否真的生效。
+    @MainActor
+    private static func runEffects(wavPath: String) {
+        let engine = AVAudioEngine()
+        let effects = VoiceEffects()
+        let file = try! AVAudioFile(forReading: URL(fileURLWithPath: wavPath))
+        let player = AVAudioPlayerNode()
+
+        engine.attach(player)
+        for unit in effects.chain { engine.attach(unit) }
+
+        let outputFormat = engine.outputNode.outputFormat(forBus: 0)
+        engine.connect(player, to: effects.eq, format: outputFormat)
+        var previous: AVAudioNode = effects.eq
+        for unit in effects.chain.dropFirst() {
+            engine.connect(previous, to: unit, format: outputFormat)
+            previous = unit
+        }
+        engine.connect(previous, to: engine.mainMixerNode, format: outputFormat)
+
+        let monitor = AudioLevelMonitor()
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [monitor] buffer, _ in
+            monitor.processOutput(buffer: buffer)
+        }
+
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            print("[1] 引擎启动失败: \(error)")
+            exit(1)
+        }
+        print("[1] 效果链引擎已启动，输出格式 \(outputFormat.channelCount)ch @ \(outputFormat.sampleRate)Hz")
+
+        func measure(_ label: String, _ configure: () -> Void) {
+            configure()
+            effects.applyAll()
+            player.stop()
+            player.scheduleFile(file, at: nil)
+            player.play()
+            var peak: Float = -60
+            var rmsSum: Float = 0
+            var samples = 0
+            let deadline = Date().addingTimeInterval(2)
+            while Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                let snapshot = monitor.snapshot
+                let peakDB = snapshot.outputPeak > 0 ? max(-60, 20 * log10(snapshot.outputPeak)) : -60
+                peak = max(peak, peakDB)
+                rmsSum += snapshot.outputRMS
+                samples += 1
+            }
+            let averageRMS = samples > 0 ? rmsSum / Float(samples) : 0
+            print(String(format: "[%@] 输出峰值 %.1f dBFS，平均 RMS %.3f", label, peak, averageRMS))
+            player.stop()
+        }
+
+        measure("全部关闭", { effects.eqEnabled = false; effects.compressorEnabled = false; effects.gateEnabled = false; effects.reverbEnabled = false; effects.delayEnabled = false })
+        measure("低频 +12dB", { effects.eqEnabled = true; effects.lowGain = 12; effects.compressorEnabled = false; effects.gateEnabled = false; effects.reverbEnabled = false; effects.delayEnabled = false })
+        measure("压缩器（阈值 -20 余量 2）", { effects.eqEnabled = false; effects.lowGain = 0; effects.compressorEnabled = true; effects.threshold = -20; effects.headroom = 2; effects.gateEnabled = false; effects.reverbEnabled = false; effects.delayEnabled = false })
+        measure("混响 50%", { effects.eqEnabled = false; effects.compressorEnabled = false; effects.gateEnabled = false; effects.reverbEnabled = true; effects.reverbMix = 0.5; effects.delayEnabled = false })
+        measure("回声 50% / 250ms", { effects.eqEnabled = false; effects.compressorEnabled = false; effects.gateEnabled = false; effects.reverbEnabled = false; effects.delayEnabled = true; effects.delayMix = 0.5; effects.delayTime = 0.25 })
+        measure("噪声门（门限 -20）", { effects.eqEnabled = false; effects.compressorEnabled = false; effects.gateEnabled = true; effects.gateThreshold = -20; effects.reverbEnabled = false; effects.delayEnabled = false })
+
+        engine.mainMixerNode.removeTap(onBus: 0)
+        engine.stop()
+        print("[2] 效果链测试结束")
     }
 
     // MARK: - cycle

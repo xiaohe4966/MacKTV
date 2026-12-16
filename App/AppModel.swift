@@ -13,6 +13,10 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var microphoneStatus: AVAuthorizationStatus = .notDetermined
 
+    /// 效果预设存储。初始化失败（磁盘不可写等）时降级为不可用并提示。
+    private(set) var presetStore: EffectPresetStore?
+    @Published var presetError: String?
+
     /// 以 requestAccess 的回调结果为准。
     /// AVCaptureDevice.authorizationStatus() 在进程内会缓存首次查询的结果，
     /// 授权前查过一次之后就一直返回旧值，不能用它判断当前是否已授权。
@@ -54,6 +58,13 @@ final class AppModel: ObservableObject {
         }
 
         microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+
+        do {
+            presetStore = try EffectPresetStore()
+        } catch {
+            presetStore = nil
+            presetError = "效果预设不可用：\(error.localizedDescription)"
+        }
     }
 
     deinit {

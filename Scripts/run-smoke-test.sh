@@ -27,6 +27,7 @@ swiftc \
   -module-name MacKTVSmokeTest \
   "$ROOT"/Audio/*.swift \
   "$ROOT"/Music/*.swift \
+  "$ROOT"/Effects/*.swift \
   "$ROOT"/Tests/EngineSmokeTest.swift \
   -o "$APP/Contents/MacOS/$NAME"
 

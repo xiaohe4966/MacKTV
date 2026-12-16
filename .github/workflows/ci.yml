@@ -42,7 +42,7 @@ jobs:
           swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
             -target "$(uname -m)-apple-macosx14.0" -swift-version 5 -O \
             -module-name MacKTVSmokeTest \
-            Audio/*.swift Music/*.swift Tests/EngineSmokeTest.swift \
+            Audio/*.swift Music/*.swift Effects/*.swift Tests/EngineSmokeTest.swift \
             -o build/smoke-build/MacKTV-SmokeTest
           output="$(build/smoke-build/MacKTV-SmokeTest 2>&1 || true)"
           echo "$output"

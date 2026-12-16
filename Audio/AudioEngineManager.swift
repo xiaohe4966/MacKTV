@@ -37,6 +37,9 @@ final class AudioEngineManager: ObservableObject {
     private let mixer = AudioMixer()
     private let levels = AudioLevelMonitor()
 
+    /// 人声效果链，由本对象负责挂到引擎图上。
+    let effects = VoiceEffects()
+
     private var isGraphConfigured = false
     private var isMicTapInstalled = false
     private var isOutputTapInstalled = false
@@ -60,6 +63,9 @@ final class AudioEngineManager: ObservableObject {
     init() {
         engine.attach(mixer.voiceMixer)
         engine.attach(mixer.backingMixer)
+        for unit in effects.chain {
+            engine.attach(unit)
+        }
         mixer.masterMixer = engine.mainMixerNode
     }
 
@@ -98,7 +104,17 @@ final class AudioEngineManager: ObservableObject {
         inputFormatText = Self.describe(inputFormat)
 
         if !isGraphConfigured {
-            engine.connect(engine.inputNode, to: mixer.voiceMixer, format: inputFormat)
+            // 效果链的每一段都必须显式指定格式：
+            // 这些 AU 的默认输出是 44.1 kHz，而硬件是 48 kHz，
+            // 让引擎自己推导会因采样率不一致导致 -10868 起不来。
+            // 首段用立体声格式，引擎会在麦克风（单声道）后自动插入声道转换。
+            engine.connect(engine.inputNode, to: effects.eq, format: outputFormat)
+            var previous: AVAudioNode = effects.eq
+            for unit in effects.chain.dropFirst() {
+                engine.connect(previous, to: unit, format: outputFormat)
+                previous = unit
+            }
+            engine.connect(previous, to: mixer.voiceMixer, format: outputFormat)
             engine.connect(mixer.voiceMixer, to: engine.mainMixerNode, format: outputFormat)
             engine.connect(mixer.backingMixer, to: engine.mainMixerNode, format: outputFormat)
             isGraphConfigured = true
@@ -140,6 +156,9 @@ final class AudioEngineManager: ObservableObject {
             removeTaps()
             isGraphConfigured = false
             engine.disconnectNodeOutput(engine.inputNode)
+            for unit in effects.chain {
+                engine.disconnectNodeOutput(unit)
+            }
             engine.disconnectNodeOutput(mixer.voiceMixer)
             engine.disconnectNodeOutput(mixer.backingMixer)
         } else {

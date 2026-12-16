@@ -12,6 +12,7 @@ struct ContentView: View {
                 header
                 MicrophoneSectionView()
                 BackingSectionView()
+                EffectsView(effects: model.engine.effects)
                 OutputSectionView()
                 DeviceSettingsView()
                 PlannedSectionView()
