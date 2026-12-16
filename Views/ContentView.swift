@@ -150,11 +150,11 @@ struct SectionCard<Content: View>: View {
 
 struct PlannedSectionView: View {
     private let items = [
-        "音频设备枚举与手动选择（规划中）",
-        "EQ / 压缩器 / 混响 / 回声（规划中）",
-        "降噪与音准修正（规划中）",
-        "歌词同步与歌曲库（规划中）",
-        "录音与导出（规划中）"
+        "频谱降噪（当前只有噪声门）（规划中）",
+        "伴奏循环与进度拖动（规划中）",
+        "人声与伴奏分轨导出（规划中）",
+        "应用内音频插件宿主（规划中）",
+        "变调链的共振峰保持（规划中）"
     ]
 
     var body: some View {
