@@ -38,6 +38,9 @@ swiftc \
 echo "==> 写入 Info.plist 与 entitlements"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/MacKTV.entitlements" "$APP/Contents/Resources/MacKTV.entitlements"
+if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
+  cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+fi
 
 echo "==> Ad-hoc 签名（Hardened Runtime）"
 codesign --force --sign - --options runtime --timestamp=none \
