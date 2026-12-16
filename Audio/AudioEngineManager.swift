@@ -52,6 +52,8 @@ final class AudioEngineManager: ObservableObject {
     @Published private(set) var outputLevel: Float = 0
     @Published private(set) var micPeakDB: Float = -60
     @Published private(set) var outputPeakDB: Float = -60
+    @Published private(set) var micPeakHoldDB: Float = -60
+    @Published private(set) var outputPeakHoldDB: Float = -60
     @Published private(set) var isClipping = false
     @Published private(set) var inputFormatText = ""
     @Published private(set) var outputFormatText = ""
@@ -144,6 +146,8 @@ final class AudioEngineManager: ObservableObject {
         outputLevel = 0
         micPeakDB = -60
         outputPeakDB = -60
+        micPeakHoldDB = -60
+        outputPeakHoldDB = -60
         isClipping = false
         status = .stopped
     }
@@ -230,6 +234,9 @@ final class AudioEngineManager: ObservableObject {
         outputLevel = Self.displayLevel(rms: snapshot.outputRMS, previous: outputLevel)
         micPeakDB = Self.decibels(peak: snapshot.micPeak)
         outputPeakDB = Self.decibels(peak: snapshot.outputPeak)
+        // 峰值保持：留住最高点后缓慢回落，便于看清瞬时峰值
+        micPeakHoldDB = max(micPeakDB, micPeakHoldDB - 0.4)
+        outputPeakHoldDB = max(outputPeakDB, outputPeakHoldDB - 0.4)
         isClipping = snapshot.isClipping
     }
 

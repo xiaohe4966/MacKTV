@@ -10,6 +10,10 @@ final class AppModel: ObservableObject {
     let engine: AudioEngineManager
     let player: MusicPlayer
     let devices: AudioDeviceManager
+    let library = SongLibrary()
+
+    /// 当前歌曲的歌词时间轴，没有配套 .lrc 时为 nil。
+    @Published private(set) var lyrics: LyricsTimeline?
 
     @Published private(set) var microphoneStatus: AVAuthorizationStatus = .notDetermined
 
@@ -98,6 +102,20 @@ final class AppModel: ObservableObject {
 
     func startEngine() {
         ensureMicrophoneAccess(startEngineWhenGranted: true)
+    }
+
+    /// 载入一首歌曲，并尝试读取同目录同名的 .lrc 歌词。
+    func loadSong(url: URL) {
+        player.load(url: url)
+        loadLyrics(for: url)
+    }
+
+    private func loadLyrics(for url: URL) {
+        lyrics = nil
+        let lrcURL = url.deletingPathExtension().appendingPathExtension("lrc")
+        guard FileManager.default.fileExists(atPath: lrcURL.path) else { return }
+        guard let lines = try? LyricsParser.parse(contentsOf: lrcURL), !lines.isEmpty else { return }
+        lyrics = LyricsTimeline(lines: lines)
     }
 
     func requestMicrophoneAccess() {

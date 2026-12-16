@@ -45,7 +45,7 @@ struct MicrophoneSectionView: View {
                         .frame(width: 44, alignment: .trailing)
                 }
 
-                LevelMeterView(level: model.engine.micLevel, peakDB: model.engine.micPeakDB, isClipping: false, tint: .cyan)
+                LevelMeterView(level: model.engine.micLevel, peakDB: model.engine.micPeakDB, peakHoldDB: model.engine.micPeakHoldDB, isClipping: false, tint: .cyan)
 
                 Text("监听时请使用有线耳机，避免扬声器声音被麦克风再次拾取而产生啸叫。")
                     .font(.caption)
@@ -93,7 +93,7 @@ struct OutputSectionView: View {
                         .frame(width: 44, alignment: .trailing)
                 }
 
-                LevelMeterView(level: model.engine.outputLevel, peakDB: model.engine.outputPeakDB, isClipping: model.engine.isClipping, tint: .green)
+                LevelMeterView(level: model.engine.outputLevel, peakDB: model.engine.outputPeakDB, peakHoldDB: model.engine.outputPeakHoldDB, isClipping: model.engine.isClipping, tint: .green)
 
                 if case .failed(let message) = model.engine.status {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -109,6 +109,7 @@ struct OutputSectionView: View {
 struct LevelMeterView: View {
     let level: Float
     let peakDB: Float
+    let peakHoldDB: Float
     let isClipping: Bool
     var tint: Color = .green
 
@@ -121,6 +122,10 @@ struct LevelMeterView: View {
                         .fill(LinearGradient(colors: [tint.opacity(0.55), tint],
                                              startPoint: .leading, endPoint: .trailing))
                         .frame(width: geometry.size.width * clampedLevel)
+                    Rectangle()
+                        .fill(Color.white.opacity(0.85))
+                        .frame(width: 2, height: geometry.size.height)
+                        .offset(x: geometry.size.width * clampedPeakHold - 1)
                 }
             }
             .frame(height: 8)
@@ -141,5 +146,10 @@ struct LevelMeterView: View {
 
     private var clampedLevel: CGFloat {
         CGFloat(max(0, min(1, level)))
+    }
+
+    /// 峰值保持位置：-60 dBFS 映射到 0，0 dBFS 映射到 1。
+    private var clampedPeakHold: CGFloat {
+        CGFloat(max(0, min(1, (peakHoldDB + 60) / 60)))
     }
 }

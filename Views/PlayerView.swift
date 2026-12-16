@@ -82,6 +82,6 @@ struct BackingSectionView: View {
         panel.title = "选择伴奏文件"
         panel.allowedContentTypes = [.audio, .wav, .mp3, .mpeg4Audio, .aiff]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        model.player.load(url: url)
+        model.loadSong(url: url)
     }
 }

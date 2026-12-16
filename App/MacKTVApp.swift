@@ -9,6 +9,7 @@ struct MacKTVApp: App {
             ContentView()
                 .environmentObject(model)
                 .environmentObject(model.settings)
+                .environmentObject(model.library)
                 .preferredColorScheme(.dark)
         }
         .windowStyle(.titleBar)
