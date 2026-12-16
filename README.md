@@ -83,6 +83,24 @@ Scripts/build-app.sh
 open build/MacKTV.app
 ```
 
+> **图标缓存的坑**：macOS 的 LaunchServices 会按路径缓存图标。如果某个路径在图标存在之前
+> 就注册过，Finder / 访达 / 程序坞里可能仍显示通用文档图标。换个路径即可解决，
+> 例如 `cp -R build/MacKTV.app ~/Applications/MacKTV.app` 后从新路径启动，
+> 或注销该路径：`lsregister -u build/MacKTV.app && lsregister -f build/MacKTV.app`。
+
+### 打包与发布
+
+```bash
+Scripts/make-icon.sh     # 重新生成 Resources/AppIcon.icns
+Scripts/package.sh       # Release 构建 → dist/*.zip + dist/*.dmg + SHA-256
+```
+
+产物在 `dist/`：`MacKTV-1.0.0-macOS-arm64.zip`、`.dmg`、`.sha256`。
+已发布到 <https://github.com/xiaohe4966/MacKTV/releases/tag/v1.0.0>。
+
+> 应用是 ad-hoc 签名，在别的 Mac 上首次打开会被 Gatekeeper 拦下，
+> 右键点「打开」即可放行。
+
 首次运行：
 
 1. 界面顶部显示当前输入/输出设备（系统默认设备）。
