@@ -57,6 +57,12 @@ struct BackingSectionView: View {
                         .progressViewStyle(.linear)
                 }
 
+                if let error = model.player.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
                 HStack {
                     Text("伴奏音量").frame(width: 80, alignment: .leading)
                     Slider(value: $settings.backingGain, in: 0...1)

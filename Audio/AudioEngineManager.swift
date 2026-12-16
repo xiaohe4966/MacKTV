@@ -25,7 +25,7 @@ enum AudioEngineError: LocalizedError {
         case .noOutputChannel:
             return "系统当前没有可用的音频输出设备，请检查系统声音设置。"
         case .noInputChannel:
-            return "系统当前没有可用的音频输入设备，请连接麦克风或 USB 声卡后重试。"
+            return "系统当前没有可用的音频输入设备（可能是设备未连接，或麦克风权限未授予），请检查设备与权限设置。"
         }
     }
 }

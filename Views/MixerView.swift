@@ -100,12 +100,6 @@ struct OutputSectionView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
-
-                if let error = model.player.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
             }
         }
     }

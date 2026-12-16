@@ -19,10 +19,23 @@ struct ContentView: View {
         }
         .frame(minWidth: 560, minHeight: 700)
         .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            // 上次退出时监听是开的：onChange 不会触发，这里补一次状态对齐。
+            model.engine.setMonitoring(settings.isMonitoring)
+            if settings.isMonitoring {
+                model.engine.start()
+            }
+        }
         .onChange(of: settings.voiceGain) { _, value in model.engine.setVoiceGain(value) }
         .onChange(of: settings.backingGain) { _, value in model.engine.setBackingGain(value) }
         .onChange(of: settings.masterGain) { _, value in model.engine.setMasterGain(value) }
-        .onChange(of: settings.isMonitoring) { _, value in model.engine.setMonitoring(value) }
+        .onChange(of: settings.isMonitoring) { _, value in
+            model.engine.setMonitoring(value)
+            // 打开监听意味着用户想立刻听到自己，引擎没跑就先拉起来。
+            if value {
+                model.engine.start()
+            }
+        }
     }
 
     private var header: some View {

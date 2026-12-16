@@ -19,6 +19,9 @@ final class MusicPlayer: ObservableObject {
     private var file: AVAudioFile?
     private weak var engineManager: AudioEngineManager?
     private var isScheduled = false
+    /// 每次调度自增。node.stop()/reset() 也会触发完成回调，
+    /// 用代号把这类"被取消"的回调与真正的播完区分开。
+    private var scheduleID = 0
     private var ticker: Timer?
 
     init(engine: AudioEngineManager) {
@@ -34,6 +37,7 @@ final class MusicPlayer: ObservableObject {
             node.reset()
             self.file = file
             isScheduled = false
+            scheduleID += 1
             isPlaying = false
             position = 0
 
@@ -64,8 +68,10 @@ final class MusicPlayer: ObservableObject {
         }
 
         if !isScheduled {
+            scheduleID += 1
+            let id = scheduleID
             node.scheduleFile(file, at: nil) { [weak self] in
-                Task { @MainActor in self?.handlePlaybackFinished() }
+                Task { @MainActor in self?.handlePlaybackFinished(id: id) }
             }
             isScheduled = true
         }
@@ -90,6 +96,7 @@ final class MusicPlayer: ObservableObject {
         node.stop()
         node.reset()
         isScheduled = false
+        scheduleID += 1
         isPlaying = false
         position = 0
         stopTicker()
@@ -97,7 +104,8 @@ final class MusicPlayer: ObservableObject {
 
     // MARK: - 进度
 
-    private func handlePlaybackFinished() {
+    private func handlePlaybackFinished(id: Int) {
+        guard id == scheduleID, isScheduled else { return }
         isScheduled = false
         isPlaying = false
         position = duration

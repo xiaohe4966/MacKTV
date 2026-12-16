@@ -94,24 +94,55 @@ python3 Scripts/make-test-wav.py   # 生成 build/test-tone.wav（10 秒 440Hz �
 
 ## 6. 自动化自检
 
-`Scripts/run-smoke-test.sh` 会编译一个无界面的自检程序，驱动同一套音频代码，输出引擎状态、格式、电平与结论：
+`Scripts/run-smoke-test.sh` 会编译一个无界面的自检程序，驱动同一套音频代码（`Audio/` + `Music/`），不经过界面。三种模式：
 
 ```bash
-Scripts/run-smoke-test.sh
+Scripts/run-smoke-test.sh                                  # smoke：启动→采集→播放→电平判定
+Scripts/run-smoke-test.sh build/test-tone.wav cycle         # cycle：10 轮启停循环
+Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 分钟，采样内存与 CPU
 ```
 
-实际输出（MacBook Air 内置麦克风 + 内置扬声器）：
+自检程序沿用 App 的 `Info.plist`（同一个 bundle id），因此麦克风授权与 App 共用；它不写 UserDefaults，不会改动 App 的设置。
+
+### 实测结果（2026-12-16，macOS 26.5.1 / arm64）
+
+**smoke**
 
 ```
 [1] 引擎状态: 正在运行
 [2] 输入格式: 48000 Hz / 1 声道 / 输出格式: 48000 Hz / 2 声道
 [3] 伴奏已加载: test-tone.wav 时长 10.00s
-[4] 播放中: true
 [5] 播放状态: playing=true position=2.98s
-[6] 麦克风电平: 0.073 峰值 -46.7 dBFS
-[7] 输出电平: 0.691 峰值 -15.5 dBFS 削波=false
-[9] 结论: 输出有信号=true 麦克风有信号=true
+[6] 麦克风电平: 0.183 峰值 -34.6 dBFS
+[7] 输出电平: 0.691 峰值 -15.1 dBFS 削波=false
+[8] 结论: 输出有信号=true 麦克风有信号=true
 ```
+
+**cycle（10 轮「启动引擎 → 播放 → 暂停 → 恢复 → 停止 → 停引擎」）**
+
+```
+[轮次 1..10] 播放=true 暂停=true 恢复=true 停止=true 引擎停=true → OK
+[总结] 10 轮启停循环完成，失败轮次=0，重新启动=true
+```
+
+**soak（15 分钟连续运行）**
+
+```
+[3] 运行结束，伴奏自动重播 30 次
+[4] 内存: 起始 9.3 MB → 结束 9.4 MB，增长 0.0 MB
+[5] CPU 平均占用 0.1%（用户态 0.69s / 870 秒）
+[6] 结论: 内存无持续增长，CPU 正常
+```
+
+### 自检过程中发现并修复的缺陷
+
+| 缺陷 | 症状 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| 选文件即崩溃 | 点「选择音频文件」后应用闪退 | `AVAudioPlayerNode` 没有 `attach` 到引擎，`connect` 抛 NSException | 连接前先 `engine.attach(node)` |
+| 停止后状态错乱 | 按「停止」后进度条跳到文件末尾、播放状态显示错误 | `node.stop()` / `reset()` **也会触发**调度缓冲的完成回调，被误当成"播放完毕" | 每次调度分配代号，被取消的回调按代号丢弃 |
+| 监听开关无效 | 开关显示为开，但引擎是"未启动"，听不到任何声音 | 设置被持久化，启动时 `onChange` 不触发 | 启动时补一次状态对齐，打开监听自动拉起引擎 |
+
+> 第二个缺陷是 `AVAudioPlayerNode` 的行为：丢弃已调度缓冲时同样会调用完成回调，这是实测确认的，不是推测。
 
 ---
 
@@ -119,7 +150,9 @@ Scripts/run-smoke-test.sh
 
 对应说明书第 9 节。逐条执行并记录结果：
 
-1. USB 声卡插入 Mac，「系统设置 → 声音」里把**输入**和**输出**都切到声卡。
+> 本机已接入 USB 声卡 **C-Media USB Headphone Set**（USB 传输，1 输入 / 2 输出，48 kHz），实测应用已能正确把它识别为输出设备。**但系统默认输入仍是「MacBook Air 麦克风」**，需要手动把输入也切到声卡，麦克风才会走声卡。
+
+1. USB 声卡插入 Mac，「系统设置 → 声音」里把**输入**和**输出**都切到声卡（当前输出已是声卡，输入还是内置麦）。
 2. 启动 `build/MacKTV.app`，顶部应显示声卡名称而不是「MacBook Air 麦克风/扬声器」。
 3. 首次运行点「请求麦克风权限」→ 系统弹窗允许。
 4. 点「启动引擎」，右上角状态应变为「正在运行」，下方显示输入/输出采样率与声道数。

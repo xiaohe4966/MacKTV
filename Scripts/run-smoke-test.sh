@@ -8,6 +8,8 @@ APP="$ROOT/build/$NAME.app"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 ARCH="$(uname -m)"
 WAV="${1:-$ROOT/build/test-tone.wav}"
+MODE="${2:-smoke}"
+MINUTES="${3:-15}"
 
 if [ ! -f "$WAV" ]; then
   echo "找不到测试音频: $WAV" >&2
@@ -32,4 +34,4 @@ cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 codesign --force --sign - --options runtime --timestamp=none \
   --entitlements "$ROOT/Resources/MacKTV.entitlements" "$APP"
 
-"$APP/Contents/MacOS/$NAME" "$WAV"
+"$APP/Contents/MacOS/$NAME" "$WAV" "$MODE" "$MINUTES"

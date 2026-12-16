@@ -1,62 +1,231 @@
 import Foundation
 import AVFoundation
 
-/// 无界面的引擎自检：验证音频图能否启动、麦克风能否采集、伴奏能否播放、电平是否真实。
+/// 无界面的引擎自检与压力测试。
 ///
-/// 用法：MacKTV-SmokeTest <wav 路径>
+/// 用法：MacKTV-SmokeTest <wav 路径> [smoke|cycle|soak] [分钟数]
+///
+/// - smoke：启动引擎 → 采集麦克风 → 播放伴奏 → 输出电平与削波判定。
+/// - cycle：反复启动/停止引擎、播放/暂停/停止伴奏，检查是否崩溃。
+/// - soak：长时间连续运行，按间隔记录内存与 CPU 占用，检查是否持续增长。
 @main
 struct EngineSmokeTest {
     static func main() {
         let arguments = CommandLine.arguments
         guard arguments.count > 1 else {
-            print("用法: MacKTV-SmokeTest <wav 路径>")
+            print("用法: MacKTV-SmokeTest <wav 路径> [smoke|cycle|soak] [分钟数]")
             exit(2)
         }
         let wavPath = arguments[1]
+        let mode = arguments.count > 2 ? arguments[2] : "smoke"
+        let minutes = arguments.count > 3 ? (Double(arguments[3]) ?? 15) : 15
 
         MainActor.assumeIsolated {
-            let engine = AudioEngineManager()
-            let player = MusicPlayer(engine: engine)
+            switch mode {
+            case "cycle":
+                runCycle(wavPath: wavPath)
+            case "soak":
+                runSoak(wavPath: wavPath, minutes: minutes)
+            default:
+                runSmoke(wavPath: wavPath)
+            }
+        }
+    }
 
-            engine.setVoiceGain(0.8)
-            engine.setBackingGain(0.8)
-            engine.setMasterGain(0.6)
-            engine.setMonitoring(true)
+    // MARK: - 公共
 
+    @MainActor
+    private static func makeEngine(quiet: Bool = false) -> (AudioEngineManager, MusicPlayer) {
+        let engine = AudioEngineManager()
+        let player = MusicPlayer(engine: engine)
+        // soak 模式会连续播放十几分钟，把输出压低，避免长时间喇叭噪音干扰使用者。
+        engine.setVoiceGain(quiet ? 0.4 : 0.8)
+        engine.setBackingGain(quiet ? 0.5 : 0.8)
+        engine.setMasterGain(quiet ? 0.15 : 0.6)
+        engine.setMonitoring(true)
+        return (engine, player)
+    }
+
+    private static func runLoop(seconds: Double) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private static func memoryFootprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), rebound, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return Double(info.phys_footprint) / 1_048_576
+    }
+
+    private static func cpuSeconds() -> Double {
+        var info = task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<task_basic_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                task_info(mach_task_self_, task_flavor_t(TASK_BASIC_INFO), rebound, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return Double(info.user_time.seconds) + Double(info.user_time.microseconds) / 1_000_000
+    }
+
+    // MARK: - smoke
+
+    @MainActor
+    private static func runSmoke(wavPath: String) {
+        let (engine, player) = makeEngine()
+
+        engine.start()
+        print("[1] 引擎状态: \(engine.status.label)")
+        print("[2] 输入格式: \(engine.inputFormatText) / 输出格式: \(engine.outputFormatText)")
+
+        guard engine.isRunning else {
+            print("[3] 引擎启动失败，无法继续")
+            exit(1)
+        }
+
+        player.load(url: URL(fileURLWithPath: wavPath))
+        guard player.song != nil else {
+            print("[3] 伴奏加载失败: \(player.errorMessage ?? "未知错误")")
+            exit(1)
+        }
+        print("[3] 伴奏已加载: \(player.song!.displayName) 时长 \(String(format: "%.2f", player.duration))s")
+
+        player.play()
+        print("[4] 播放中: \(player.isPlaying)")
+
+        runLoop(seconds: 3)
+
+        print("[5] 播放状态: playing=\(player.isPlaying) position=\(String(format: "%.2f", player.position))s")
+        print("[6] 麦克风电平: \(String(format: "%.3f", engine.micLevel)) 峰值 \(String(format: "%.1f", engine.micPeakDB)) dBFS")
+        print("[7] 输出电平: \(String(format: "%.3f", engine.outputLevel)) 峰值 \(String(format: "%.1f", engine.outputPeakDB)) dBFS 削波=\(engine.isClipping)")
+
+        let outputActive = engine.outputLevel > 0.01
+        let micActive = engine.micLevel > 0.001
+        print("[8] 结论: 输出有信号=\(outputActive) 麦克风有信号=\(micActive)")
+
+        player.stop()
+        engine.stop()
+        print("[9] 已停止引擎")
+        exit(outputActive ? 0 : 3)
+    }
+
+    // MARK: - cycle
+
+    @MainActor
+    private static func runCycle(wavPath: String) {
+        let (engine, player) = makeEngine()
+        var failures = 0
+
+        for round in 1...10 {
             engine.start()
-            print("[1] 引擎状态: \(engine.status.label)")
-            print("[2] 输入格式: \(engine.inputFormatText) / 输出格式: \(engine.outputFormatText)")
-
             guard engine.isRunning else {
-                print("[3] 引擎启动失败，无法继续")
-                exit(1)
+                print("[轮次 \(round)] 引擎启动失败: \(engine.status.label)")
+                failures += 1
+                continue
             }
 
             player.load(url: URL(fileURLWithPath: wavPath))
-            guard player.song != nil else {
-                print("[3] 伴奏加载失败: \(player.errorMessage ?? "未知错误")")
-                exit(1)
-            }
-            print("[3] 伴奏已加载: \(player.song!.displayName) 时长 \(String(format: "%.2f", player.duration))s")
+            player.play()
+            runLoop(seconds: 1)
+            let playingOK = player.isPlaying && player.position > 0
+            print("      ↳ 引擎=\(engine.status.label) 节点播放=\(player.node.isPlaying) 位置=\(String(format: "%.3f", player.position)) 末次渲染=\(player.node.lastRenderTime != nil) 错误=\(player.errorMessage ?? "无")")
+
+            player.pause()
+            let pausedOK = !player.isPlaying
+            runLoop(seconds: 0.5)
 
             player.play()
-            print("[4] 播放中: \(player.isPlaying)")
-
-            RunLoop.main.run(until: Date().addingTimeInterval(3))
-
-            print("[5] 播放状态: playing=\(player.isPlaying) position=\(String(format: "%.2f", player.position))s")
-            print("[6] 麦克风电平: \(String(format: "%.3f", engine.micLevel)) 峰值 \(String(format: "%.1f", engine.micPeakDB)) dBFS")
-            print("[7] 输出电平: \(String(format: "%.3f", engine.outputLevel)) 峰值 \(String(format: "%.1f", engine.outputPeakDB)) dBFS 削波=\(engine.isClipping)")
-            print("[8] 输入格式: \(engine.inputFormatText) / 输出格式: \(engine.outputFormatText)")
-
-            let outputActive = engine.outputLevel > 0.01
-            let micActive = engine.micLevel > 0.001
-            print("[9] 结论: 输出有信号=\(outputActive) 麦克风有信号=\(micActive)")
+            runLoop(seconds: 0.5)
+            let resumedOK = player.isPlaying
 
             player.stop()
+            let stoppedOK = !player.isPlaying && player.position == 0
+
             engine.stop()
-            print("[10] 已停止引擎")
-            exit(outputActive ? 0 : 3)
+            let stoppedEngine = !engine.isRunning
+
+            let roundOK = playingOK && pausedOK && resumedOK && stoppedOK && stoppedEngine
+            if !roundOK { failures += 1 }
+            print("[轮次 \(round)] 播放=\(playingOK) 暂停=\(pausedOK) 恢复=\(resumedOK) 停止=\(stoppedOK) 引擎停=\(stoppedEngine) → \(roundOK ? "OK" : "失败")")
         }
+
+        engine.start()
+        let restartOK = engine.isRunning
+        print("[总结] 10 轮启停循环完成，失败轮次=\(failures)，重新启动=\(restartOK)")
+        engine.stop()
+        exit(failures == 0 && restartOK ? 0 : 1)
+    }
+
+    // MARK: - soak
+
+    @MainActor
+    private static func runSoak(wavPath: String, minutes: Double) {
+        let (engine, player) = makeEngine(quiet: true)
+        engine.start()
+        guard engine.isRunning else {
+            print("[1] 引擎启动失败: \(engine.status.label)")
+            exit(1)
+        }
+        player.load(url: URL(fileURLWithPath: wavPath))
+        player.play()
+
+        let totalSeconds = minutes * 60
+        let sampleInterval = 30.0
+        var samples: [(time: Double, memoryMB: Double, cpuSeconds: Double)] = []
+        var elapsed = 0.0
+        var replayCount = 0
+        var peakHoldDB: Float = -60
+
+        print("[1] 连续运行 \(String(format: "%.0f", minutes)) 分钟，每 \(Int(sampleInterval)) 秒采样一次内存与 CPU")
+        print("[2] 起始内存 \(String(format: "%.1f", memoryFootprintMB())) MB，CPU \(String(format: "%.2f", cpuSeconds()))s")
+
+        // 每秒检查一次，播完立刻重播，保证音频基本不间断。
+        let restarter = Timer(timeInterval: 1.0, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                if !player.isPlaying {
+                    player.play()
+                    replayCount += 1
+                }
+            }
+        }
+        RunLoop.main.add(restarter, forMode: .common)
+
+        while elapsed < totalSeconds {
+            runLoop(seconds: min(sampleInterval, totalSeconds - elapsed))
+            elapsed += sampleInterval
+
+            let memory = memoryFootprintMB()
+            let cpu = cpuSeconds()
+            samples.append((elapsed, memory, cpu))
+            peakHoldDB = max(peakHoldDB, engine.outputPeakDB)
+            print(String(format: "[%5.0fs] 内存 %.1f MB | CPU 累计 %.2fs | 输出峰值 %.1f dBFS（区间最高 %.1f） | 播放位置 %.1fs | 重播 %d 次",
+                         elapsed, memory, cpu, engine.outputPeakDB, peakHoldDB, player.position, replayCount))
+        }
+
+        restarter.invalidate()
+
+        player.stop()
+        engine.stop()
+
+        guard let first = samples.first, let last = samples.last else {
+            print("[3] 没有采样数据")
+            exit(1)
+        }
+        let memoryGrowth = last.memoryMB - first.memoryMB
+        let cpuSecondsUsed = last.cpuSeconds - first.cpuSeconds
+        let cpuPercent = cpuSecondsUsed / (last.time - first.time) * 100
+
+        print("[3] 运行结束，伴奏自动重播 \(replayCount) 次")
+        print(String(format: "[4] 内存: 起始 %.1f MB → 结束 %.1f MB，增长 %.1f MB", first.memoryMB, last.memoryMB, memoryGrowth))
+        print(String(format: "[5] CPU 平均占用 %.1f%%（用户态 %.2fs / %0.f 秒）", cpuPercent, cpuSecondsUsed, last.time - first.time))
+        print("[6] 结论: \(memoryGrowth < 20 ? "内存无持续增长" : "内存疑似持续增长")，\(cpuPercent < 50 ? "CPU 正常" : "CPU 偏高")")
+
+        exit(memoryGrowth < 20 ? 0 : 4)
     }
 }
