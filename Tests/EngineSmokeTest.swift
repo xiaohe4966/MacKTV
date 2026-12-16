@@ -100,6 +100,12 @@ struct EngineSmokeTest {
     private static func runSmoke(wavPath: String) {
         let (engine, player) = makeEngine()
 
+        player.load(url: URL(fileURLWithPath: wavPath))
+        guard player.song != nil else {
+            print("[3] 伴奏加载失败: \(player.errorMessage ?? "未知错误")")
+            exit(1)
+        }
+
         engine.start()
         print("[1] 引擎状态: \(engine.status.label)")
         print("[2] 输入格式: \(engine.inputFormatText) / 输出格式: \(engine.outputFormatText)")
@@ -109,11 +115,6 @@ struct EngineSmokeTest {
             exit(1)
         }
 
-        player.load(url: URL(fileURLWithPath: wavPath))
-        guard player.song != nil else {
-            print("[3] 伴奏加载失败: \(player.errorMessage ?? "未知错误")")
-            exit(1)
-        }
         print("[3] 伴奏已加载: \(player.song!.displayName) 时长 \(String(format: "%.2f", player.duration))s")
 
         player.play()

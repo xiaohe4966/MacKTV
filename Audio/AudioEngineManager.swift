@@ -40,6 +40,20 @@ final class AudioEngineManager: ObservableObject {
     /// 人声效果链，由本对象负责挂到引擎图上。
     let effects = VoiceEffects()
 
+    /// 自研变调器：把限幅后的声音收进环形缓冲，移调后由源节点输出。
+    private(set) var pitchProcessor: VoicePitchProcessor?
+    private var pitchSourceNode: AVAudioNode?
+
+    /// 录音用的中间节点：主混音器的输出经过它再送到硬件，
+    /// 这样录音的 tap 与电平计量的 tap 可以分别装在两个节点上
+    /// （同一节点的同一总线只能装一个 tap）。
+    private let recordMixer = AVAudioMixerNode()
+
+    /// 变调设置保存在引擎侧，引擎重启重建处理链后要能恢复
+    private var pitchEnabled = false
+    private var pitchScale = MusicalScale()
+    private var pitchCorrectionCents: Float = 0
+
     private var isGraphConfigured = false
     private var isMicTapInstalled = false
     private var isOutputTapInstalled = false
@@ -65,6 +79,7 @@ final class AudioEngineManager: ObservableObject {
     init() {
         engine.attach(mixer.voiceMixer)
         engine.attach(mixer.backingMixer)
+        engine.attach(recordMixer)
         for unit in effects.chain {
             engine.attach(unit)
         }
@@ -75,10 +90,41 @@ final class AudioEngineManager: ObservableObject {
 
     // MARK: - 音量控制
 
-    func setVoiceGain(_ value: Float) { mixer.voiceGain = value }
+    func setVoiceGain(_ value: Float) {
+        mixer.voiceGain = value
+        pitchProcessor?.gain = value
+    }
     func setBackingGain(_ value: Float) { mixer.backingGain = value }
     func setMasterGain(_ value: Float) { mixer.masterGain = value }
     func setMonitoring(_ enabled: Bool) { mixer.setMonitoring(enabled) }
+
+    // MARK: - 录音
+
+    /// 录音用的节点（混合后的总输出，经录音节点送往硬件）。
+    var recordingNode: AVAudioNode { recordMixer }
+
+    // MARK: - 音准修正
+
+    func setPitchEnabled(_ enabled: Bool) {
+        pitchEnabled = enabled
+        pitchProcessor?.isEnabled = enabled
+        mixer.isPitchPathActive = enabled
+        if enabled {
+            pitchProcessor?.startDetection()
+        } else {
+            pitchProcessor?.stopDetection()
+        }
+    }
+
+    func setPitchScale(_ scale: MusicalScale) {
+        pitchScale = scale
+        pitchProcessor?.scale = scale
+    }
+
+    func setPitchCorrectionAmount(_ cents: Float) {
+        pitchCorrectionCents = cents
+        pitchProcessor?.maxCorrectionCents = cents
+    }
 
     // MARK: - 图与生命周期
 
@@ -119,6 +165,26 @@ final class AudioEngineManager: ObservableObject {
             engine.connect(previous, to: mixer.voiceMixer, format: outputFormat)
             engine.connect(mixer.voiceMixer, to: engine.mainMixerNode, format: outputFormat)
             engine.connect(mixer.backingMixer, to: engine.mainMixerNode, format: outputFormat)
+
+            // 主混音器的输出改经录音节点再进硬件，给录音腾出独立的 tap 位置
+            engine.disconnectNodeOutput(engine.mainMixerNode)
+            engine.connect(engine.mainMixerNode, to: recordMixer, format: outputFormat)
+            engine.connect(recordMixer, to: engine.outputNode, format: outputFormat)
+
+            // 变调链：限幅器 tap → 环形缓冲 → 源节点 → 主混音器
+            let processor = VoicePitchProcessor(sampleRate: outputFormat.sampleRate)
+            let source = processor.makeSourceNode()
+            engine.attach(source)
+            processor.attachTo(node: effects.limiter)
+            engine.connect(source, to: engine.mainMixerNode, format: outputFormat)
+            pitchProcessor = processor
+            pitchSourceNode = source
+            processor.gain = mixer.voiceGain
+            processor.scale = pitchScale
+            processor.maxCorrectionCents = pitchCorrectionCents
+            processor.isEnabled = pitchEnabled
+            if pitchEnabled { processor.startDetection() }
+
             isGraphConfigured = true
         }
 
@@ -141,6 +207,8 @@ final class AudioEngineManager: ObservableObject {
             engine.stop()
         }
         removeTaps()
+        pitchProcessor?.detachFrom(node: effects.limiter)
+        pitchProcessor?.stopDetection()
         stopMeterTimer()
         micLevel = 0
         outputLevel = 0
@@ -159,12 +227,16 @@ final class AudioEngineManager: ObservableObject {
             engine.stop()
             removeTaps()
             isGraphConfigured = false
+            pitchProcessor?.detachFrom(node: effects.limiter)
+            pitchProcessor?.stopDetection()
             engine.disconnectNodeOutput(engine.inputNode)
             for unit in effects.chain {
                 engine.disconnectNodeOutput(unit)
             }
             engine.disconnectNodeOutput(mixer.voiceMixer)
             engine.disconnectNodeOutput(mixer.backingMixer)
+            engine.disconnectNodeOutput(engine.mainMixerNode)
+            engine.disconnectNodeOutput(recordMixer)
         } else {
             inputFormatText = ""
             outputFormatText = ""

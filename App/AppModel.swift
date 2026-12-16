@@ -21,6 +21,9 @@ final class AppModel: ObservableObject {
     private(set) var presetStore: EffectPresetStore?
     @Published var presetError: String?
 
+    /// 录音：录下混合后的总输出
+    let recorder: Recorder
+
     /// 以 requestAccess 的回调结果为准。
     /// AVCaptureDevice.authorizationStatus() 在进程内会缓存首次查询的结果，
     /// 授权前查过一次之后就一直返回旧值，不能用它判断当前是否已授权。
@@ -39,6 +42,7 @@ final class AppModel: ObservableObject {
         self.player = player
 
         self.devices = AudioDeviceManager()
+        self.recorder = Recorder(outputNode: engine.recordingNode)
 
         engine.setVoiceGain(settings.voiceGain)
         engine.setBackingGain(settings.backingGain)

@@ -86,17 +86,6 @@ final class VoiceEffects: ObservableObject {
     @Published var delayFeedback: Float = 0.3 { didSet { applyDelay() } }
     @Published var delayMix: Float = 0.2 { didSet { applyDelay() } }
 
-    // MARK: - 变调
-
-    @Published var pitchEnabled = false { didSet { applyPitch() } }
-    /// 音高偏移（音分，-1200...1200）
-    @Published var pitchCents: Float = 0 { didSet { applyPitch() } }
-    /// 播放速率倍率
-    @Published var pitchRate: Float = 1 { didSet { applyPitch() } }
-
-    /// 实际生效的移调量（音分）。原生移调器接入前先按设置值透传。
-    private(set) var appliedPitchCents: Float = 0
-
     // MARK: - 初始化
 
     init() {
@@ -118,7 +107,6 @@ final class VoiceEffects: ObservableObject {
         applyGate()
         applyReverb()
         applyDelay()
-        applyPitch()
         applyLimiter()
     }
 
@@ -169,10 +157,6 @@ final class VoiceEffects: ObservableObject {
         delay.wetDryMix = delayEnabled ? delayMix : 0
     }
 
-    private func applyPitch() {
-        appliedPitchCents = pitchEnabled ? pitchCents : 0
-    }
-
     /// 限幅保护始终开启：阈值 -3 dB、余量压到最小、极快攻击，防止效果叠加后削波。
     private func applyLimiter() {
         limiter.auAudioUnit.shouldBypassEffect = false
@@ -193,7 +177,6 @@ final class VoiceEffects: ObservableObject {
         case gateEnabled, gateThreshold, gateRatio
         case reverbEnabled, reverbMix, reverbSize, reverbPredelay
         case delayEnabled, delayTime, delayFeedback, delayMix
-        case pitchEnabled, pitchCents, pitchRate
     }
 
     var presetParameters: [String: Float] {
@@ -219,9 +202,6 @@ final class VoiceEffects: ObservableObject {
         values[ParameterKey.delayTime.rawValue] = delayTime
         values[ParameterKey.delayFeedback.rawValue] = delayFeedback
         values[ParameterKey.delayMix.rawValue] = delayMix
-        values[ParameterKey.pitchEnabled.rawValue] = pitchEnabled ? 1 : 0
-        values[ParameterKey.pitchCents.rawValue] = pitchCents
-        values[ParameterKey.pitchRate.rawValue] = pitchRate
         return values
     }
 
@@ -254,10 +234,6 @@ final class VoiceEffects: ObservableObject {
         delayTime = number(.delayTime, delayTime)
         delayFeedback = number(.delayFeedback, delayFeedback)
         delayMix = number(.delayMix, delayMix)
-
-        pitchEnabled = flag(.pitchEnabled)
-        pitchCents = number(.pitchCents, pitchCents)
-        pitchRate = number(.pitchRate, pitchRate)
     }
 }
 

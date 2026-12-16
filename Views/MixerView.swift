@@ -55,6 +55,9 @@ struct MicrophoneSectionView: View {
     }
 }
 
+import AppKit
+import UniformTypeIdentifiers
+
 struct OutputSectionView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var settings: AppSettings
@@ -95,6 +98,36 @@ struct OutputSectionView: View {
 
                 LevelMeterView(level: model.engine.outputLevel, peakDB: model.engine.outputPeakDB, peakHoldDB: model.engine.outputPeakHoldDB, isClipping: model.engine.isClipping, tint: .green)
 
+                HStack {
+                    if model.recorder.isRecording {
+                        Button {
+                            stopRecording()
+                        } label: {
+                            Label("停止录音", systemImage: "stop.circle")
+                        }
+                        Text(String(format: "录制中 %.1f 秒", model.recorder.recordedDuration))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button {
+                            startRecording()
+                        } label: {
+                            Label("开始录音", systemImage: "record.circle")
+                        }
+                    }
+                    Spacer()
+                }
+
+                Text("录音内容为混合后的总输出，格式：\(model.recorder.formatDescription)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+
+                if let error = model.recorder.errorMessage {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
                 if case .failed(let message) = model.engine.status {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
@@ -102,6 +135,36 @@ struct OutputSectionView: View {
                 }
             }
         }
+    }
+
+    private func startRecording() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.wav]
+        panel.nameFieldStringValue = "MacKTV 录音 \(Self.fileNameTimestamp()).wav"
+        panel.title = "保存录音文件"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try model.recorder.start(url: url)
+            model.recorder.errorMessage = nil
+        } catch {
+            model.recorder.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func stopRecording() {
+        do {
+            let url = try model.recorder.stop()
+            model.recorder.errorMessage = nil
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            model.recorder.errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func fileNameTimestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: Date())
     }
 }
 

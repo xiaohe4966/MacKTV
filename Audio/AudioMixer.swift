@@ -21,6 +21,11 @@ final class AudioMixer {
 
     private(set) var isMonitoring = false
 
+    /// 变调链接管人声时为 true：直连路径要静音，声音由源节点那一路提供。
+    var isPitchPathActive = false {
+        didSet { applyVoiceGain() }
+    }
+
     var voiceGain: Float = 0.8 {
         didSet { applyVoiceGain() }
     }
@@ -39,6 +44,7 @@ final class AudioMixer {
     }
 
     private func applyVoiceGain() {
-        voiceMixer.outputVolume = isMonitoring ? voiceGain : 0
+        // 变调链启用时，直连路径不再输出，避免两路人声叠加
+        voiceMixer.outputVolume = (isMonitoring && !isPitchPathActive) ? voiceGain : 0
     }
 }

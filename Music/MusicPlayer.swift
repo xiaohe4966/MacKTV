@@ -25,6 +25,7 @@ final class MusicPlayer: ObservableObject {
     /// 播放器的时间基准在文件播完后不会归零（只有 reset() 才会），
     /// 重播时用它换算出"当前文件内"的进度。
     private var positionBase: Double = 0
+    private var playAttempts = 0
     private var ticker: Timer?
 
     init(engine: AudioEngineManager) {
@@ -82,12 +83,33 @@ final class MusicPlayer: ObservableObject {
             }
             isScheduled = true
         }
-        if !node.isPlaying {
-            node.play()
+        startNodePlayback()
+    }
+
+    /// 启动播放器节点。
+    ///
+    /// 引擎刚启动（或图刚重建）时，播放器节点还没经历过音频 IO 周期，
+    /// 直接 `play()` 会抛 "player did not see an IO cycle" 的 NSException。
+    /// 这里等到节点渲染出第一帧再启动，最多等约 0.5 秒。
+    private func startNodePlayback() {
+        if node.lastRenderTime != nil {
+            if !node.isPlaying {
+                node.play()
+            }
+            isPlaying = true
+            errorMessage = nil
+            playAttempts = 0
+            startTicker()
+        } else if playAttempts < 25 {
+            playAttempts += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.startNodePlayback()
+                }
+            }
+        } else {
+            errorMessage = "播放器启动超时：音频引擎没有开始输出，请检查输入输出设备。"
         }
-        isPlaying = true
-        errorMessage = nil
-        startTicker()
     }
 
     func pause() {
@@ -126,8 +148,10 @@ final class MusicPlayer: ObservableObject {
 
     /// 播放器自首次启动以来的累计播放秒数。
     private func cumulativePosition() -> Double {
-        guard let nodeTime = node.lastRenderTime,
-              let playerTime = node.playerTime(forNodeTime: nodeTime),
+        // lastRenderTime 在播放器刚启动、还没渲染出第一帧时可能返回无效时间，
+        // 把它传给 playerTime(forNodeTime:) 会直接抛 NSException，必须先校验。
+        guard let nodeTime = node.lastRenderTime, nodeTime.isSampleTimeValid else { return positionBase }
+        guard let playerTime = node.playerTime(forNodeTime: nodeTime),
               playerTime.sampleRate > 0 else { return positionBase }
         return Double(playerTime.sampleTime) / playerTime.sampleRate
     }
