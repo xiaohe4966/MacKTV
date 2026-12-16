@@ -13,6 +13,7 @@ struct ContentView: View {
                 MicrophoneSectionView()
                 BackingSectionView()
                 OutputSectionView()
+                DeviceSettingsView()
                 PlannedSectionView()
             }
             .padding(20)
@@ -58,8 +59,8 @@ struct ContentView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                deviceRow(title: "输入设备", name: model.devices.inputDevice?.name)
-                deviceRow(title: "输出设备", name: model.devices.outputDevice?.name)
+                deviceRow(title: "输入设备", name: model.devices.defaultInput?.name)
+                deviceRow(title: "输出设备", name: model.devices.defaultOutput?.name)
             }
             .font(.caption)
             .foregroundStyle(.secondary)

@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import AppKit
 import Combine
 
 /// 界面与音频模块之间的中枢对象。
@@ -16,6 +17,8 @@ final class AppModel: ObservableObject {
     /// AVCaptureDevice.authorizationStatus() 在进程内会缓存首次查询的结果，
     /// 授权前查过一次之后就一直返回旧值，不能用它判断当前是否已授权。
     private(set) var isMicAuthorized = false
+
+    private var terminateObserver: NSObjectProtocol?
 
     init() {
         let settings = AppSettings()
@@ -35,7 +38,28 @@ final class AppModel: ObservableObject {
         engine.setMonitoring(settings.isMonitoring)
         engine.micAuthorizedProvider = { [weak self] in self?.isMicAuthorized ?? false }
 
+        devices.onDeviceChanged = { [weak self] in
+            guard let self else { return }
+            self.engine.restart()
+        }
+
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.devices.restoreOriginalDefaults()
+            }
+        }
+
         microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    }
+
+    deinit {
+        if let terminateObserver {
+            NotificationCenter.default.removeObserver(terminateObserver)
+        }
     }
 
     // MARK: - 麦克风权限

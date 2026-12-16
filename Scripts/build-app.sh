@@ -13,7 +13,7 @@ DEPLOY_TARGET="14.0"
 SOURCES=()
 while IFS= read -r file; do
   SOURCES+=("$file")
-done < <(find "$ROOT/App" "$ROOT/Audio" "$ROOT/Music" "$ROOT/Views" -name '*.swift' -type f | sort)
+done < <(find "$ROOT/App" "$ROOT/Audio" "$ROOT/Music" "$ROOT/Views" "$ROOT/Effects" -name '*.swift' -type f | sort)
 
 if [ "${#SOURCES[@]}" -eq 0 ]; then
   echo "未找到任何 Swift 源文件。" >&2

@@ -132,6 +132,24 @@ final class AudioEngineManager: ObservableObject {
         status = .stopped
     }
 
+    /// 设备变化后重建音频图：采样率与声道数都可能改变，旧连接必须拆掉重来。
+    func restart() {
+        let wasRunning = engine.isRunning
+        if wasRunning {
+            engine.stop()
+            removeTaps()
+            isGraphConfigured = false
+            engine.disconnectNodeOutput(engine.inputNode)
+            engine.disconnectNodeOutput(mixer.voiceMixer)
+            engine.disconnectNodeOutput(mixer.backingMixer)
+        } else {
+            inputFormatText = ""
+            outputFormatText = ""
+        }
+        guard wasRunning else { return }
+        start()
+    }
+
     /// 把伴奏播放器接入混音图。加载新文件时会被再次调用。
     func connectBacking(node: AVAudioPlayerNode, format: AVAudioFormat) {
         if !isBackingAttached {
