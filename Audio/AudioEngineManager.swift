@@ -88,6 +88,10 @@ final class AudioEngineManager: ObservableObject {
 
     var isRunning: Bool { engine.isRunning }
 
+    /// 引擎是否真的在渲染音频。设备异常时引擎可能"启动成功"却不出声，
+    /// 此时播放器的 play() 会抛不可捕获的异常，调用方要靠这个标志避开发起播放。
+    var isRendering: Bool { levels.hasReceivedData }
+
     // MARK: - 音量控制
 
     func setVoiceGain(_ value: Float) {

@@ -13,6 +13,9 @@ final class AudioLevelMonitor: @unchecked Sendable {
         var outputRMS: Float = 0
         var outputPeak: Float = 0
         var isClipping = false
+        /// 是否已经收到过引擎渲染出来的音频。
+        /// 引擎"启动成功"不代表真的在出声音（设备异常时不会），这个标志用来区分。
+        var receivedData = false
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: Snapshot())
@@ -30,6 +33,7 @@ final class AudioLevelMonitor: @unchecked Sendable {
         lock.withLock {
             $0.outputRMS = levels.rms
             $0.outputPeak = levels.peak
+            $0.receivedData = true
             if levels.peak >= 0.999 {
                 $0.isClipping = true
             } else if levels.peak < 0.97 {
@@ -40,6 +44,10 @@ final class AudioLevelMonitor: @unchecked Sendable {
 
     var snapshot: Snapshot {
         lock.withLock { $0 }
+    }
+
+    var hasReceivedData: Bool {
+        lock.withLock { $0.receivedData }
     }
 
     /// 逐帧累加求 RMS 与峰值，全程无堆内存分配。

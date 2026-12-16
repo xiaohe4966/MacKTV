@@ -22,10 +22,16 @@ MVP 1.0 只做稳定可验证的实时音频链路；EQ、混响、降噪、音�
 | 伴奏播放 / 暂停 / 停止 | ✅ |
 | 人声音量、伴奏音量、主输出音量独立调节 | ✅ |
 | 人声 + 伴奏混合输出 | ✅ |
-| 引擎状态、真实输入/输出电平、削波告警 | ✅ |
-| 默认设备信息显示与变化监听（只读） | ✅ |
+| 引擎状态、真实输入/输出电平、峰值保持、削波告警 | ✅ |
+| 设备枚举与选择（切换系统默认设备，退出时还原） | ✅ |
+| EQ / 压缩器 / 噪声门 / 混响 / 回声 / 限幅 | ✅ |
+| 效果预设的保存 / 载入 / 重命名 / 删除 | ✅ |
+| 音准修正（调性 + 调式 + 修正量，自研移调器） | ✅ |
+| 歌曲库（目录扫描 / 搜索 / 收藏） | ✅ |
+| LRC 歌词同步（当前行高亮） | ✅ |
+| 录音导出（WAV / 16 bit / 48 kHz / 立体声） | ✅ |
 
-未实现（界面中标注「规划中」）：设备枚举与手动选择、EQ / 压缩 / 混响 / 回声、降噪、音准修正、歌词同步、歌曲库、录音导出。
+未实现（界面中标注「规划中」）：频谱降噪、伴奏循环与切片、录音与伴奏分轨导出、应用内音频插件宿主。
 
 ---
 
@@ -106,6 +112,7 @@ Scripts/run-smoke-test.sh                                  # smoke：启动→�
 Scripts/run-smoke-test.sh build/test-tone.wav cycle         # cycle：10 轮启停循环
 Scripts/run-smoke-test.sh build/test-tone.wav replay        # replay：播完后重播，进度必须归零
 Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 分钟，采样内存与 CPU
+Scripts/run-smoke-test.sh build/test-tone.wav effects       # effects：逐项验证效果链的 DSP 行为
 ```
 
 自检程序沿用 App 的 `Info.plist`（同一个 bundle id），因此麦克风授权与 App 共用；它不写 UserDefaults，不会改动 App 的设置。
@@ -190,9 +197,12 @@ Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 �
 
 - 关闭监听时麦克风仍在采集（仅把该路增益降到 0），系统隐私指示灯依旧亮起。
 - 伴奏只支持顺序播放，没有循环、进度拖动、切片。
-- 输出削波只做检测与告警，没有做限幅处理；主输出音量默认 70% 留了余量。
-- 设备只显示系统默认设备，不能在应用内切换（属于 MVP 1.1）。
-- 没有任何音频效果器（EQ/混响等属于 MVP 1.2）。
+- **设备选择实际是切换系统默认设备**：macOS 上 `AVAudioSession` 不可用，`AVAudioEngine` 的 IO 节点绑定系统默认设备，做不到「应用内独占某设备且不影响系统设置」。应用退出时会自动还原你原本的选择。
+- **降噪是噪声门（向下扩展器）**，只压低低于门限的底噪，不是频谱降噪；系统没有可用的频谱降噪 AU。
+- **压缩器没有独立的压缩比输入**：用的是 Apple 动态处理器，压缩强度由「阈值 + 余量」决定，比值由系统自动推导。
+- **音准修正是基于移调的自研实现**（WSOLA + 重采样）：只修正单音，不改变时值，不做共振峰保持；原始音高检测在噪声段会失效（此时不修正）。
+- 变调链会把人声多绕一段环形缓冲，监听时比未变调时多一点延迟。
+- 录音是混合后的总输出，不能分轨导出。
 
 ---
 
@@ -204,7 +214,11 @@ MacKTV/
 ├── Audio/        AudioEngineManager.swift, AudioMixer.swift,
 │                 AudioLevelMonitor.swift, AudioDeviceManager.swift
 ├── Music/        MusicPlayer.swift, Song.swift
-├── Views/        ContentView.swift, PlayerView.swift, MixerView.swift
+├── Views/        ContentView.swift, PlayerView.swift, MixerView.swift,
+│                 EffectsView.swift, LibraryView.swift, LyricsView.swift,
+│                 DeviceSettingsView.swift
+├── Effects/      VoiceEffects.swift, PitchShifter.swift, PitchCorrector.swift,
+│                 VoicePitchProcessor.swift, EffectPresetStore.swift
 ├── Tests/        EngineSmokeTest.swift
 ├── Resources/    Info.plist, MacKTV.entitlements
 ├── Scripts/      build-app.sh, run-smoke-test.sh, make-test-wav.py

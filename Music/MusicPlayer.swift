@@ -89,10 +89,14 @@ final class MusicPlayer: ObservableObject {
     /// 启动播放器节点。
     ///
     /// 引擎刚启动（或图刚重建）时，播放器节点还没经历过音频 IO 周期，
-    /// 直接 `play()` 会抛 "player did not see an IO cycle" 的 NSException。
-    /// 这里等到节点渲染出第一帧再启动，最多等约 0.5 秒。
+    /// 直接 `play()` 会抛 "player did not see an IO cycle" 的 NSException，
+    /// 而这个异常在 Swift 里捕获不到，只能避开。
+    ///
+    /// 判据用「引擎是否已经渲染出音频」而不是节点的 lastRenderTime：
+    /// 设备异常时引擎可能启动成功却不出声，此时 lastRenderTime 依然非空，
+    /// 但播放照样会崩。这里等引擎真正出声再启动，最多等约 1 秒。
     private func startNodePlayback() {
-        if node.lastRenderTime != nil {
+        if engineManager?.isRendering == true {
             if !node.isPlaying {
                 node.play()
             }
@@ -100,7 +104,7 @@ final class MusicPlayer: ObservableObject {
             errorMessage = nil
             playAttempts = 0
             startTicker()
-        } else if playAttempts < 25 {
+        } else if playAttempts < 50 {
             playAttempts += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
                 MainActor.assumeIsolated {
@@ -108,7 +112,7 @@ final class MusicPlayer: ObservableObject {
                 }
             }
         } else {
-            errorMessage = "播放器启动超时：音频引擎没有开始输出，请检查输入输出设备。"
+            errorMessage = "音频引擎没有开始输出，请检查输入输出设备后重试。"
         }
     }
 
