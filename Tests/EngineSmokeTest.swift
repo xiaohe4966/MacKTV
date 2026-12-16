@@ -118,9 +118,9 @@ struct EngineSmokeTest {
         print("[3] 伴奏已加载: \(player.song!.displayName) 时长 \(String(format: "%.2f", player.duration))s")
 
         player.play()
-        print("[4] 播放中: \(player.isPlaying)")
 
         let peaks = peakHold(while: engine, seconds: 3)
+        print("[4] 播放中: \(player.isPlaying)")
 
         print("[5] 播放状态: playing=\(player.isPlaying) position=\(String(format: "%.2f", player.position))s")
         print("[6] 麦克风电平: \(String(format: "%.3f", engine.micLevel)) 峰值 \(String(format: "%.1f", engine.micPeakDB)) dBFS（区间最高 \(String(format: "%.1f", peaks.mic))）")
