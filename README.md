@@ -89,7 +89,7 @@ python3 Scripts/make-test-wav.py   # 生成 build/test-tone.wav（10 秒 440Hz �
   - 注意：判断授权状态一律以 `requestAccess` 的回调为准。`AVCaptureDevice.authorizationStatus()` 会在进程内缓存首次查询结果——如果先查了再授权，之后永远返回旧值 `.notDetermined`（实测踩过）。
 - **沙盒**：**已关闭 App Sandbox**（保留 Hardened Runtime）。因此 `NSOpenPanel` 选中的文件在应用运行期间可直接读取，不需要安全作用域书签。若后续要提交 App Store 分发，需要改为开启沙盒 + `com.apple.security.device.audio-input` + `user-selected.read-only`，并在读取文件时使用 security-scoped bookmark。
 - **隐私**：所有音频只在本机处理，代码中没有任何网络请求，`NSAppTransportSecurity` 明确关闭了任意加载。
-- **签名**：当前是 ad-hoc 签名，仅供本机运行；分发给其他人需要开发者证书签名。实测重新构建后系统里的麦克风授权依然有效（授权按 bundle id 记录）。
+- **签名**：当前是 ad-hoc 签名，仅供本机运行；分发给其他人需要开发者证书签名。注意 ad-hoc 签名每次重新构建都会变化，系统可能要求**重新授权一次麦克风**（弹窗点「允许」即可）。用开发者证书签名后授权按证书与 bundle id 绑定，重建不会失效。
 
 ---
 
