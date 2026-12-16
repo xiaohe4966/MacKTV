@@ -88,6 +88,9 @@ final class VoiceEffects: ObservableObject {
 
     // MARK: - 初始化
 
+    /// 出厂默认值，供「重置配置」使用
+    private(set) var defaultParameters: [String: Float] = [:]
+
     init() {
         eq.bands[0].filterType = .lowShelf
         eq.bands[0].frequency = 200
@@ -98,6 +101,12 @@ final class VoiceEffects: ObservableObject {
         eq.bands[2].frequency = 4000
 
         applyAll()
+        defaultParameters = presetParameters
+    }
+
+    /// 恢复到出厂默认值。
+    func resetToDefaults() {
+        apply(presetParameters: defaultParameters)
     }
 
     /// 把全部参数推给各个单元（初始化与预设载入后调用）。

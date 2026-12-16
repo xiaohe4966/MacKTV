@@ -25,6 +25,9 @@ swiftc \
   -swift-version 5 \
   -O \
   -module-name MacKTVSmokeTest \
+  "$ROOT"/App/AppModel.swift \
+  "$ROOT"/App/AppSettings.swift \
+  "$ROOT"/App/AppConfiguration.swift \
   "$ROOT"/Audio/*.swift \
   "$ROOT"/Music/*.swift \
   "$ROOT"/Effects/*.swift \

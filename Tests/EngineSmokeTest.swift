@@ -30,6 +30,8 @@ struct EngineSmokeTest {
                 runReplay(wavPath: wavPath)
             case "effects":
                 runEffects(wavPath: wavPath)
+            case "config":
+                runConfig()
             default:
                 runSmoke(wavPath: wavPath)
             }
@@ -169,6 +171,111 @@ struct EngineSmokeTest {
         player.stop()
         engine.stop()
         exit(endedOK && replayOK ? 0 : 1)
+    }
+
+    // MARK: - config
+
+    /// 验证配置的保存 / 载入 / 重置与配置存储的读写。
+    @MainActor
+    private static func runConfig() {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("macktv-config-check", isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+
+        var failures = 0
+        @MainActor func expect(_ condition: Bool, _ message: String) {
+            print("\(condition ? "PASS" : "FAIL")  \(message)")
+            if !condition { failures += 1 }
+        }
+
+        do {
+            let store = try ConfigurationStore(directory: directory)
+            let config = AppConfiguration(
+                id: UUID(), name: "测试配置", voiceGain: 0.3, backingGain: 0.4, masterGain: 0.5,
+                isMonitoring: true, effectParameters: ["lowGain": 6], pitchEnabled: true,
+                pitchRoot: 9, pitchIsMinor: false, pitchCorrectionCents: 40,
+                inputDeviceUID: nil, outputDeviceUID: nil, createdAt: Date()
+            )
+            try store.save(config)
+            expect(store.configurations.count == 1, "保存后数量为 1")
+
+            try store.rename(id: config.id, to: "改名后")
+            expect(store.configurations.first?.name == "改名后", "重命名生效")
+
+            do {
+                var other = config
+                other.id = UUID()
+                other.name = store.configurations.first?.name ?? "测试配置"
+                try store.save(other)
+                expect(false, "不同 id 同名应被拒绝")
+            } catch {
+                expect(true, "不同 id 同名被拒绝")
+            }
+
+            do {
+                var blank = config
+                blank.id = UUID()
+                blank.name = "   "
+                try store.save(blank)
+                expect(false, "空名应被拒绝")
+            } catch {
+                expect(true, "空名被拒绝")
+            }
+
+            let exported = try store.exportAll()
+            let imported = try ConfigurationStore(directory: directory.appendingPathComponent("imported", isDirectory: true))
+            try imported.importAll(exported)
+            expect(imported.configurations.count == 1, "导出后导入数量为 1")
+
+            try store.delete(id: config.id)
+            expect(store.configurations.count == 0, "删除后数量为 0")
+
+            try Data("{ broken".utf8).write(to: directory.appendingPathComponent("Configurations.json"))
+            do {
+                _ = try ConfigurationStore(directory: directory)
+                expect(false, "损坏的配置文件应被拒绝")
+            } catch {
+                expect(true, "损坏的配置文件被拒绝")
+            }
+        } catch {
+            print("FAIL  存储层异常: \(error)")
+            failures += 1
+        }
+
+        let model = AppModel()
+        model.settings.voiceGain = 0.3
+        model.settings.backingGain = 0.4
+        model.settings.masterGain = 0.5
+        model.settings.isMonitoring = true
+        model.engine.setVoiceGain(0.3)
+        model.engine.effects.eqEnabled = true
+        model.engine.effects.lowGain = 6
+        model.engine.pitchCorrectionCents = 40
+        var scale = MusicalScale()
+        scale.root = 9
+        model.engine.pitchScale = scale
+
+        let captured = model.captureConfiguration(name: "现场")
+        expect(captured.voiceGain == 0.3 && captured.effectParameters["lowGain"] == 6 && captured.pitchRoot == 9,
+               "配置抓取包含音量、效果与音准")
+
+        model.settings.voiceGain = 0.95
+        model.engine.effects.eqEnabled = false
+        model.engine.pitchCorrectionCents = 0
+        model.applyConfiguration(captured)
+        expect(model.settings.voiceGain == 0.3 && model.engine.effects.eqEnabled
+               && model.engine.effects.lowGain == 6 && model.engine.pitchCorrectionCents == 40,
+               "配置载入恢复全部参数")
+
+        model.resetConfiguration()
+        expect(model.settings.voiceGain == 0.8 && model.settings.backingGain == 0.8
+               && model.settings.masterGain == 0.7 && !model.settings.isMonitoring
+               && !model.engine.effects.eqEnabled && model.engine.effects.lowGain == 0
+               && model.engine.pitchCorrectionCents == 0 && model.engine.pitchScale.root == 0,
+               "重置配置回到出厂默认值")
+
+        print(failures == 0 ? "配置测试全部通过" : "配置测试失败 \(failures) 项")
+        exit(failures == 0 ? 0 : 1)
     }
 
     // MARK: - effects

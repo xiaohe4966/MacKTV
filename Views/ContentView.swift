@@ -17,6 +17,7 @@ struct ContentView: View {
                 EffectsView(effects: model.engine.effects)
                 OutputSectionView()
                 DeviceSettingsView()
+                ConfigurationView()
                 PlannedSectionView()
             }
             .padding(20)

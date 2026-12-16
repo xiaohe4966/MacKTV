@@ -30,8 +30,14 @@ MVP 1.0 只做稳定可验证的实时音频链路；EQ、混响、降噪、音�
 | 歌曲库（目录扫描 / 搜索 / 收藏） | ✅ |
 | LRC 歌词同步（当前行高亮） | ✅ |
 | 录音导出（WAV / 16 bit / 48 kHz / 立体声） | ✅ |
+| 整机配置的保存 / 载入 / 重命名 / 删除 / 重置 | ✅ |
 
 未实现（界面中标注「规划中」）：频谱降噪、伴奏循环与切片、录音与伴奏分轨导出、应用内音频插件宿主。
+
+### 配置与预设的区别
+
+- **效果预设**：只存效果链参数（EQ、压缩、混响……），在「人声效果」区管理。
+- **配置**：存整套使用状态（人声/伴奏/输出音量、监听开关、效果参数、音准修正的调性与修正量、输入输出设备），在「配置」区管理，可一键切回。
 
 ---
 
@@ -113,6 +119,7 @@ Scripts/run-smoke-test.sh build/test-tone.wav cycle         # cycle：10 轮启�
 Scripts/run-smoke-test.sh build/test-tone.wav replay        # replay：播完后重播，进度必须归零
 Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 分钟，采样内存与 CPU
 Scripts/run-smoke-test.sh build/test-tone.wav effects       # effects：逐项验证效果链的 DSP 行为
+Scripts/run-smoke-test.sh build/test-tone.wav config        # config：验证配置的保存/载入/重置与存储读写
 ```
 
 自检程序沿用 App 的 `Info.plist`（同一个 bundle id），因此麦克风授权与 App 共用；它不写 UserDefaults，不会改动 App 的设置。
@@ -210,13 +217,14 @@ Scripts/run-smoke-test.sh build/test-tone.wav effects       # effects：逐项�
 
 ```
 MacKTV/
-├── App/          MacKTVApp.swift, AppModel.swift, AppSettings.swift
+├── App/          MacKTVApp.swift, AppModel.swift, AppSettings.swift,
+│                 AppConfiguration.swift
 ├── Audio/        AudioEngineManager.swift, AudioMixer.swift,
 │                 AudioLevelMonitor.swift, AudioDeviceManager.swift
 ├── Music/        MusicPlayer.swift, Song.swift
 ├── Views/        ContentView.swift, PlayerView.swift, MixerView.swift,
 │                 EffectsView.swift, LibraryView.swift, LyricsView.swift,
-│                 DeviceSettingsView.swift
+│                 DeviceSettingsView.swift, ConfigurationView.swift
 ├── Effects/      VoiceEffects.swift, PitchShifter.swift, PitchCorrector.swift,
 │                 VoicePitchProcessor.swift, EffectPresetStore.swift
 ├── Tests/        EngineSmokeTest.swift

@@ -49,10 +49,6 @@ final class AudioEngineManager: ObservableObject {
     /// （同一节点的同一总线只能装一个 tap）。
     private let recordMixer = AVAudioMixerNode()
 
-    /// 变调设置保存在引擎侧，引擎重启重建处理链后要能恢复
-    private var pitchEnabled = false
-    private var pitchScale = MusicalScale()
-    private var pitchCorrectionCents: Float = 0
 
     private var isGraphConfigured = false
     private var isMicTapInstalled = false
@@ -109,25 +105,28 @@ final class AudioEngineManager: ObservableObject {
 
     // MARK: - 音准修正
 
-    func setPitchEnabled(_ enabled: Bool) {
-        pitchEnabled = enabled
-        pitchProcessor?.isEnabled = enabled
-        mixer.isPitchPathActive = enabled
-        if enabled {
+    /// 音准修正的开关、调性与修正量。
+    /// 放在引擎上而不是视图里，配置存取与界面才能保持同一份真相。
+    @Published var isPitchCorrectionEnabled = false {
+        didSet { applyPitchEnabled() }
+    }
+
+    @Published var pitchScale = MusicalScale() {
+        didSet { pitchProcessor?.scale = pitchScale }
+    }
+
+    @Published var pitchCorrectionCents: Float = 0 {
+        didSet { pitchProcessor?.maxCorrectionCents = pitchCorrectionCents }
+    }
+
+    private func applyPitchEnabled() {
+        pitchProcessor?.isEnabled = isPitchCorrectionEnabled
+        mixer.isPitchPathActive = isPitchCorrectionEnabled
+        if isPitchCorrectionEnabled {
             pitchProcessor?.startDetection()
         } else {
             pitchProcessor?.stopDetection()
         }
-    }
-
-    func setPitchScale(_ scale: MusicalScale) {
-        pitchScale = scale
-        pitchProcessor?.scale = scale
-    }
-
-    func setPitchCorrectionAmount(_ cents: Float) {
-        pitchCorrectionCents = cents
-        pitchProcessor?.maxCorrectionCents = cents
     }
 
     // MARK: - 图与生命周期
@@ -186,8 +185,8 @@ final class AudioEngineManager: ObservableObject {
             processor.gain = mixer.voiceGain
             processor.scale = pitchScale
             processor.maxCorrectionCents = pitchCorrectionCents
-            processor.isEnabled = pitchEnabled
-            if pitchEnabled { processor.startDetection() }
+            processor.isEnabled = isPitchCorrectionEnabled
+            if isPitchCorrectionEnabled { processor.startDetection() }
 
             isGraphConfigured = true
         }

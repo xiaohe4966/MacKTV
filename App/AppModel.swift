@@ -24,6 +24,10 @@ final class AppModel: ObservableObject {
     /// 录音：录下混合后的总输出
     let recorder: Recorder
 
+    /// 整机配置的存储
+    private(set) var configurationStore: ConfigurationStore?
+    @Published var configurationError: String?
+
     /// 以 requestAccess 的回调结果为准。
     /// AVCaptureDevice.authorizationStatus() 在进程内会缓存首次查询的结果，
     /// 授权前查过一次之后就一直返回旧值，不能用它判断当前是否已授权。
@@ -73,6 +77,85 @@ final class AppModel: ObservableObject {
             presetStore = nil
             presetError = "效果预设不可用：\(error.localizedDescription)"
         }
+
+        do {
+            configurationStore = try ConfigurationStore()
+        } catch {
+            configurationStore = nil
+            configurationError = "配置存储不可用：\(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - 配置
+
+    /// 抓取当前的使用状态（音量、监听、效果参数、音准与设备）。
+    func captureConfiguration(name: String) -> AppConfiguration {
+        AppConfiguration(
+            id: UUID(),
+            name: name,
+            voiceGain: settings.voiceGain,
+            backingGain: settings.backingGain,
+            masterGain: settings.masterGain,
+            isMonitoring: settings.isMonitoring,
+            effectParameters: engine.effects.presetParameters,
+            pitchEnabled: engine.isPitchCorrectionEnabled,
+            pitchRoot: engine.pitchScale.root,
+            pitchIsMinor: engine.pitchScale.mode == .minor,
+            pitchCorrectionCents: engine.pitchCorrectionCents,
+            inputDeviceUID: devices.defaultInput?.uid,
+            outputDeviceUID: devices.defaultOutput?.uid,
+            createdAt: Date()
+        )
+    }
+
+    /// 载入一套配置。
+    func applyConfiguration(_ configuration: AppConfiguration) {
+        settings.voiceGain = configuration.voiceGain
+        settings.backingGain = configuration.backingGain
+        settings.masterGain = configuration.masterGain
+        settings.isMonitoring = configuration.isMonitoring
+
+        engine.setVoiceGain(configuration.voiceGain)
+        engine.setBackingGain(configuration.backingGain)
+        engine.setMasterGain(configuration.masterGain)
+        engine.setMonitoring(configuration.isMonitoring)
+
+        engine.effects.apply(presetParameters: configuration.effectParameters)
+
+        var scale = MusicalScale()
+        scale.root = configuration.pitchRoot
+        scale.mode = configuration.pitchIsMinor ? .minor : .major
+        engine.pitchScale = scale
+        engine.pitchCorrectionCents = configuration.pitchCorrectionCents
+        engine.isPitchCorrectionEnabled = configuration.pitchEnabled
+
+        // 设备只恢复仍然在线的，拔掉的设备跳过
+        if let uid = configuration.inputDeviceUID,
+           let device = devices.inputDevices.first(where: { $0.uid == uid }) {
+            devices.setDefaultInput(device)
+        }
+        if let uid = configuration.outputDeviceUID,
+           let device = devices.outputDevices.first(where: { $0.uid == uid }) {
+            devices.setDefaultOutput(device)
+        }
+    }
+
+    /// 把所有设置恢复到出厂默认值（设备选择保持不变）。
+    func resetConfiguration() {
+        settings.voiceGain = 0.8
+        settings.backingGain = 0.8
+        settings.masterGain = 0.7
+        settings.isMonitoring = false
+
+        engine.setVoiceGain(0.8)
+        engine.setBackingGain(0.8)
+        engine.setMasterGain(0.7)
+        engine.setMonitoring(false)
+
+        engine.effects.resetToDefaults()
+        engine.pitchScale = MusicalScale()
+        engine.pitchCorrectionCents = 0
+        engine.isPitchCorrectionEnabled = false
     }
 
     deinit {

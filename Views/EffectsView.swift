@@ -3,16 +3,13 @@ import SwiftUI
 /// 人声效果面板：EQ / 压缩 / 噪声门 / 混响 / 回声 / 变调 + 预设管理。
 struct EffectsView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var engine: AudioEngineManager
     @ObservedObject var effects: VoiceEffects
 
     @State private var newPresetName = ""
     @State private var isCreatingPreset = false
     @State private var renamingPreset: EffectPreset?
 
-    @State private var pitchCorrectionEnabled = false
-    @State private var pitchRoot = 0
-    @State private var pitchMode = MusicalScale.Mode.major
-    @State private var pitchCorrectionCents: Float = 0
 
     var body: some View {
         SectionCard(title: "人声效果", systemImage: "slider.horizontal.3") {
@@ -104,37 +101,29 @@ struct EffectsView: View {
 
     private var pitchBlock: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle("音准修正", isOn: $pitchCorrectionEnabled)
+            Toggle("音准修正", isOn: $engine.isPitchCorrectionEnabled)
                 .toggleStyle(.switch)
-                .onChange(of: pitchCorrectionEnabled) { _, value in
-                    model.engine.setPitchEnabled(value)
-                }
 
             HStack {
                 Text("调性").frame(width: 80, alignment: .leading)
-                Picker("调性", selection: $pitchRoot) {
+                Picker("调性", selection: rootBinding) {
                     ForEach(0..<12, id: \.self) { index in
                         Text(MusicalScale.rootNames[index]).tag(index)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 90)
-                .onChange(of: pitchRoot) { _, _ in applyPitchSettings() }
 
-                Picker("调式", selection: $pitchMode) {
+                Picker("调式", selection: modeBinding) {
                     ForEach(MusicalScale.Mode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 90)
-                .onChange(of: pitchMode) { _, _ in applyPitchSettings() }
             }
 
-            sliderRow("最大修正", value: $pitchCorrectionCents, range: 0...100, unit: "音分")
-                .onChange(of: pitchCorrectionCents) { _, value in
-                    model.engine.setPitchCorrectionAmount(value)
-                }
+            sliderRow("最大修正", value: $engine.pitchCorrectionCents, range: 0...100, unit: "音分")
 
             HStack {
                 if let detected = model.engine.pitchProcessor?.detectedPitch, detected > 0 {
@@ -159,11 +148,27 @@ struct EffectsView: View {
         }
     }
 
-    private func applyPitchSettings() {
-        var scale = MusicalScale()
-        scale.root = pitchRoot
-        scale.mode = pitchMode
-        model.engine.setPitchScale(scale)
+    /// 调性是 MusicalScale 里的字段，需要自己包一层绑定
+    private var rootBinding: Binding<Int> {
+        Binding(
+            get: { engine.pitchScale.root },
+            set: { value in
+                var scale = engine.pitchScale
+                scale.root = value
+                engine.pitchScale = scale
+            }
+        )
+    }
+
+    private var modeBinding: Binding<MusicalScale.Mode> {
+        Binding(
+            get: { engine.pitchScale.mode },
+            set: { value in
+                var scale = engine.pitchScale
+                scale.mode = value
+                engine.pitchScale = scale
+            }
+        )
     }
 
     // MARK: - 预设
@@ -262,22 +267,27 @@ struct EffectsView: View {
 
     private func presetParameters() -> [String: Float] {
         var values = effects.presetParameters
-        values["pitch.enabled"] = pitchCorrectionEnabled ? 1 : 0
-        values["pitch.root"] = Float(pitchRoot)
-        values["pitch.mode"] = pitchMode == .major ? 0 : 1
-        values["pitch.cents"] = pitchCorrectionCents
+        values["pitch.enabled"] = engine.isPitchCorrectionEnabled ? 1 : 0
+        values["pitch.root"] = Float(engine.pitchScale.root)
+        values["pitch.mode"] = engine.pitchScale.mode == .major ? 0 : 1
+        values["pitch.cents"] = engine.pitchCorrectionCents
         return values
     }
 
     private func apply(presetParameters values: [String: Float]) {
         effects.apply(presetParameters: values)
-        if let enabled = values["pitch.enabled"] { pitchCorrectionEnabled = enabled > 0.5 }
-        if let root = values["pitch.root"] { pitchRoot = Int(root) }
-        if let mode = values["pitch.mode"] { pitchMode = mode > 0.5 ? .minor : .major }
-        if let cents = values["pitch.cents"] { pitchCorrectionCents = cents }
-        applyPitchSettings()
-        model.engine.setPitchCorrectionAmount(pitchCorrectionCents)
-        model.engine.setPitchEnabled(pitchCorrectionEnabled)
+        if let enabled = values["pitch.enabled"] { engine.isPitchCorrectionEnabled = enabled > 0.5 }
+        if let root = values["pitch.root"] {
+            var scale = engine.pitchScale
+            scale.root = Int(root)
+            engine.pitchScale = scale
+        }
+        if let mode = values["pitch.mode"] {
+            var scale = engine.pitchScale
+            scale.mode = mode > 0.5 ? .minor : .major
+            engine.pitchScale = scale
+        }
+        if let cents = values["pitch.cents"] { engine.pitchCorrectionCents = cents }
     }
 
     private func createPreset() {
