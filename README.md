@@ -85,20 +85,22 @@ python3 Scripts/make-test-wav.py   # 生成 build/test-tone.wav（10 秒 440Hz �
 
 ## 5. 权限说明
 
-- **麦克风**：`Resources/Info.plist` 中声明了 `NSMicrophoneUsageDescription`。权限被拒绝时界面显示「已拒绝，请在系统设置中开启」并提供跳转按钮。
+- **麦克风**：`Resources/Info.plist` 中声明了 `NSMicrophoneUsageDescription`。应用不会在启动时直接抢麦克风，而是先调用 `AVCaptureDevice.requestAccess(for: .audio)`，系统弹窗点「允许」后才启动音频引擎。权限被拒绝时界面显示「已拒绝，请在系统设置中开启」并提供跳转按钮。
+  - 注意：判断授权状态一律以 `requestAccess` 的回调为准。`AVCaptureDevice.authorizationStatus()` 会在进程内缓存首次查询结果——如果先查了再授权，之后永远返回旧值 `.notDetermined`（实测踩过）。
 - **沙盒**：**已关闭 App Sandbox**（保留 Hardened Runtime）。因此 `NSOpenPanel` 选中的文件在应用运行期间可直接读取，不需要安全作用域书签。若后续要提交 App Store 分发，需要改为开启沙盒 + `com.apple.security.device.audio-input` + `user-selected.read-only`，并在读取文件时使用 security-scoped bookmark。
 - **隐私**：所有音频只在本机处理，代码中没有任何网络请求，`NSAppTransportSecurity` 明确关闭了任意加载。
-- **签名**：当前是 ad-hoc 签名，仅供本机运行；分发给其他人需要开发者证书签名。
+- **签名**：当前是 ad-hoc 签名，仅供本机运行；分发给其他人需要开发者证书签名。实测重新构建后系统里的麦克风授权依然有效（授权按 bundle id 记录）。
 
 ---
 
 ## 6. 自动化自检
 
-`Scripts/run-smoke-test.sh` 会编译一个无界面的自检程序，驱动同一套音频代码（`Audio/` + `Music/`），不经过界面。三种模式：
+`Scripts/run-smoke-test.sh` 会编译一个无界面的自检程序，驱动同一套音频代码（`Audio/` + `Music/`），不经过界面。四种模式：
 
 ```bash
 Scripts/run-smoke-test.sh                                  # smoke：启动→采集→播放→电平判定
 Scripts/run-smoke-test.sh build/test-tone.wav cycle         # cycle：10 轮启停循环
+Scripts/run-smoke-test.sh build/test-tone.wav replay        # replay：播完后重播，进度必须归零
 Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 分钟，采样内存与 CPU
 ```
 
@@ -109,12 +111,10 @@ Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 �
 **smoke**
 
 ```
-[1] 引擎状态: 正在运行
 [2] 输入格式: 48000 Hz / 1 声道 / 输出格式: 48000 Hz / 2 声道
-[3] 伴奏已加载: test-tone.wav 时长 10.00s
 [5] 播放状态: playing=true position=2.98s
-[6] 麦克风电平: 0.183 峰值 -34.6 dBFS
-[7] 输出电平: 0.691 峰值 -15.1 dBFS 削波=false
+[6] 麦克风电平: 0.330 峰值 -36.0 dBFS（区间最高 -34.8）
+[7] 输出电平: 0.689 峰值 -15.4 dBFS（区间最高 -14.5） 削波=false
 [8] 结论: 输出有信号=true 麦克风有信号=true
 ```
 
@@ -125,14 +125,24 @@ Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 �
 [总结] 10 轮启停循环完成，失败轮次=0，重新启动=true
 ```
 
-**soak（15 分钟连续运行）**
+**replay（播完后再次播放）**
 
 ```
-[3] 运行结束，伴奏自动重播 30 次
-[4] 内存: 起始 9.3 MB → 结束 9.4 MB，增长 0.0 MB
-[5] CPU 平均占用 0.1%（用户态 0.69s / 870 秒）
+[1] 首次播放到结尾: 位置=10.00s 仍在播放=false
+[2] 再次播放 2 秒后: 位置=2.01s 仍在播放=true
+[3] 结论: 播完状态=OK 重播进度归零=OK
+```
+
+**soak（15 分钟连续播放，每 30 秒采样）**
+
+```
+[3] 运行结束，伴奏自动重播 90 次
+[4] 内存: 起始 9.6 MB → 结束 9.7 MB，增长 0.1 MB
+[5] CPU 平均占用 0.0%（用户态 0.17s / 870 秒）
 [6] 结论: 内存无持续增长，CPU 正常
 ```
+
+> 第一轮 soak 采样时发现输出大部分时间是静音——测试文件播完要等下一个采样点才重播，音频只连续了 1/3 时间，对"持续音频下是否漏音/泄漏"验证不够扎实。改成每秒检查重播后，15 分钟内输出稳定在 -30 dBFS 左右，音频不间断。
 
 ### 自检过程中发现并修复的缺陷
 
@@ -141,8 +151,10 @@ Scripts/run-smoke-test.sh build/test-tone.wav soak 15       # soak：连跑 15 �
 | 选文件即崩溃 | 点「选择音频文件」后应用闪退 | `AVAudioPlayerNode` 没有 `attach` 到引擎，`connect` 抛 NSException | 连接前先 `engine.attach(node)` |
 | 停止后状态错乱 | 按「停止」后进度条跳到文件末尾、播放状态显示错误 | `node.stop()` / `reset()` **也会触发**调度缓冲的完成回调，被误当成"播放完毕" | 每次调度分配代号，被取消的回调按代号丢弃 |
 | 监听开关无效 | 开关显示为开，但引擎是"未启动"，听不到任何声音 | 设置被持久化，启动时 `onChange` 不触发 | 启动时补一次状态对齐，打开监听自动拉起引擎 |
+| 重播进度累加 | 文件播完再播，进度条显示 570s、600s 这种累计时长 | 播放器的时钟基准只有 `reset()` 才归零 | 记录调度时的基准位置，进度按"当前文件内"计算 |
+| 权限状态刷不出来 | 系统弹窗点了「允许」，界面仍显示"尚未授权" | `AVCaptureDevice.authorizationStatus()` 在进程内缓存首次查询结果，授权前查过就一直返回旧值 | 以 `requestAccess` 的回调为准；引擎启动前先过权限闸门 |
 
-> 第二个缺陷是 `AVAudioPlayerNode` 的行为：丢弃已调度缓冲时同样会调用完成回调，这是实测确认的，不是推测。
+> 最后一条是实测踩到的坑，不是推测：授权后 `authorizationStatus()` 仍返回 `.notDetermined`，而 `requestAccess` 的回调返回 `granted = true`。
 
 ---
 

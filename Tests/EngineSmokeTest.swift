@@ -26,6 +26,8 @@ struct EngineSmokeTest {
                 runCycle(wavPath: wavPath)
             case "soak":
                 runSoak(wavPath: wavPath, minutes: minutes)
+            case "replay":
+                runReplay(wavPath: wavPath)
             default:
                 runSmoke(wavPath: wavPath)
             }
@@ -48,6 +50,22 @@ struct EngineSmokeTest {
 
     private static func runLoop(seconds: Double) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    /// 在等待期间记录麦克风与输出的峰值（瞬时值容易采到静音瞬间）。
+    private static func peakHold(while engine: AudioEngineManager, seconds: Double) -> (mic: Float, output: Float) {
+        var micPeak: Float = -60
+        var outputPeak: Float = -60
+        let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                micPeak = max(micPeak, engine.micPeakDB)
+                outputPeak = max(outputPeak, engine.outputPeakDB)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        timer.invalidate()
+        return (micPeak, outputPeak)
     }
 
     private static func memoryFootprintMB() -> Double {
@@ -99,20 +117,55 @@ struct EngineSmokeTest {
         player.play()
         print("[4] 播放中: \(player.isPlaying)")
 
-        runLoop(seconds: 3)
+        let peaks = peakHold(while: engine, seconds: 3)
 
         print("[5] 播放状态: playing=\(player.isPlaying) position=\(String(format: "%.2f", player.position))s")
-        print("[6] 麦克风电平: \(String(format: "%.3f", engine.micLevel)) 峰值 \(String(format: "%.1f", engine.micPeakDB)) dBFS")
-        print("[7] 输出电平: \(String(format: "%.3f", engine.outputLevel)) 峰值 \(String(format: "%.1f", engine.outputPeakDB)) dBFS 削波=\(engine.isClipping)")
+        print("[6] 麦克风电平: \(String(format: "%.3f", engine.micLevel)) 峰值 \(String(format: "%.1f", engine.micPeakDB)) dBFS（区间最高 \(String(format: "%.1f", peaks.mic))）")
+        print("[7] 输出电平: \(String(format: "%.3f", engine.outputLevel)) 峰值 \(String(format: "%.1f", engine.outputPeakDB)) dBFS（区间最高 \(String(format: "%.1f", peaks.output))） 削波=\(engine.isClipping)")
 
-        let outputActive = engine.outputLevel > 0.01
-        let micActive = engine.micLevel > 0.001
+        let outputActive = peaks.output > -60
+        let micActive = peaks.mic > -60
         print("[8] 结论: 输出有信号=\(outputActive) 麦克风有信号=\(micActive)")
 
         player.stop()
         engine.stop()
         print("[9] 已停止引擎")
         exit(outputActive ? 0 : 3)
+    }
+
+    // MARK: - replay
+
+    /// 回归测试：文件播完后再次播放，进度必须从 0 开始，不能是累计播放时长。
+    @MainActor
+    private static func runReplay(wavPath: String) {
+        let (engine, player) = makeEngine()
+        engine.start()
+        guard engine.isRunning else {
+            print("[1] 引擎启动失败: \(engine.status.label)")
+            exit(1)
+        }
+        player.load(url: URL(fileURLWithPath: wavPath))
+        let duration = player.duration
+
+        player.play()
+        runLoop(seconds: duration + 1.5)
+        let endedPosition = player.position
+        let endedPlaying = player.isPlaying
+        print("[1] 首次播放到结尾: 位置=\(String(format: "%.2f", endedPosition))s 仍在播放=\(endedPlaying)")
+
+        player.play()
+        runLoop(seconds: 2.0)
+        let replayPosition = player.position
+        let replayPlaying = player.isPlaying
+        print("[2] 再次播放 2 秒后: 位置=\(String(format: "%.2f", replayPosition))s 仍在播放=\(replayPlaying)")
+
+        let endedOK = !endedPlaying && abs(endedPosition - duration) < 0.2
+        let replayOK = replayPlaying && replayPosition > 1.0 && replayPosition < 3.0
+        print("[3] 结论: 播完状态=\(endedOK ? "OK" : "失败") 重播进度归零=\(replayOK ? "OK" : "失败")")
+
+        player.stop()
+        engine.stop()
+        exit(endedOK && replayOK ? 0 : 1)
     }
 
     // MARK: - cycle

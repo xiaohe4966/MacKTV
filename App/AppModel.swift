@@ -12,6 +12,11 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var microphoneStatus: AVAuthorizationStatus = .notDetermined
 
+    /// 以 requestAccess 的回调结果为准。
+    /// AVCaptureDevice.authorizationStatus() 在进程内会缓存首次查询的结果，
+    /// 授权前查过一次之后就一直返回旧值，不能用它判断当前是否已授权。
+    private(set) var isMicAuthorized = false
+
     init() {
         let settings = AppSettings()
         self.settings = settings
@@ -28,24 +33,45 @@ final class AppModel: ObservableObject {
         engine.setBackingGain(settings.backingGain)
         engine.setMasterGain(settings.masterGain)
         engine.setMonitoring(settings.isMonitoring)
+        engine.micAuthorizedProvider = { [weak self] in self?.isMicAuthorized ?? false }
 
-        refreshMicrophoneStatus()
+        microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     }
 
     // MARK: - 麦克风权限
 
-    func refreshMicrophoneStatus() {
-        microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    /// 申请麦克风权限。已决定过时不会重复弹窗，回调直接给出权威结果。
+    func ensureMicrophoneAccess(startEngineWhenGranted: Bool = false) {
+        let cached = AVCaptureDevice.authorizationStatus(for: .audio)
+        microphoneStatus = cached
+
+        AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isMicAuthorized = granted
+                if granted {
+                    self.microphoneStatus = .authorized
+                } else {
+                    self.microphoneStatus = cached == .notDetermined ? .denied : cached
+                }
+                if granted, startEngineWhenGranted || self.settings.isMonitoring {
+                    self.engine.start()
+                }
+            }
+        }
+    }
+
+    func startEngine() {
+        ensureMicrophoneAccess(startEngineWhenGranted: true)
     }
 
     func requestMicrophoneAccess() {
-        guard microphoneStatus == .notDetermined else {
-            refreshMicrophoneStatus()
-            return
-        }
-        AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
-            Task { @MainActor in self?.refreshMicrophoneStatus() }
-        }
+        ensureMicrophoneAccess()
+    }
+
+    /// 仅在系统设置里改过权限后用来刷新显示。
+    func refreshMicrophoneStatus() {
+        microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     }
 
     var microphoneStatusText: String {

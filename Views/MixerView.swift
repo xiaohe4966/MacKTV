@@ -64,7 +64,7 @@ struct OutputSectionView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Button {
-                        model.engine.start()
+                        model.startEngine()
                     } label: {
                         Label("启动引擎", systemImage: "play.circle")
                     }

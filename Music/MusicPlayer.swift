@@ -22,6 +22,9 @@ final class MusicPlayer: ObservableObject {
     /// 每次调度自增。node.stop()/reset() 也会触发完成回调，
     /// 用代号把这类"被取消"的回调与真正的播完区分开。
     private var scheduleID = 0
+    /// 播放器的时间基准在文件播完后不会归零（只有 reset() 才会），
+    /// 重播时用它换算出"当前文件内"的进度。
+    private var positionBase: Double = 0
     private var ticker: Timer?
 
     init(engine: AudioEngineManager) {
@@ -38,6 +41,7 @@ final class MusicPlayer: ObservableObject {
             self.file = file
             isScheduled = false
             scheduleID += 1
+            positionBase = 0
             isPlaying = false
             position = 0
 
@@ -48,7 +52,9 @@ final class MusicPlayer: ObservableObject {
             engineManager?.connectBacking(node: node, format: file.processingFormat)
             errorMessage = nil
         } catch {
-            errorMessage = "无法读取「\(url.lastPathComponent)」：\(error.localizedDescription)"
+            let nsError = error as NSError
+            print("[MacKTV] 读取音频文件失败 \(url.lastPathComponent): \(nsError.localizedDescription) \(nsError.userInfo)")
+            errorMessage = "无法读取「\(url.lastPathComponent)」：文件格式不受支持、已损坏，或没有读取权限。"
         }
     }
 
@@ -68,6 +74,7 @@ final class MusicPlayer: ObservableObject {
         }
 
         if !isScheduled {
+            positionBase = cumulativePosition()
             scheduleID += 1
             let id = scheduleID
             node.scheduleFile(file, at: nil) { [weak self] in
@@ -97,6 +104,7 @@ final class MusicPlayer: ObservableObject {
         node.reset()
         isScheduled = false
         scheduleID += 1
+        positionBase = 0
         isPlaying = false
         position = 0
         stopTicker()
@@ -113,10 +121,15 @@ final class MusicPlayer: ObservableObject {
     }
 
     private func updatePosition() {
+        position = max(0, cumulativePosition() - positionBase)
+    }
+
+    /// 播放器自首次启动以来的累计播放秒数。
+    private func cumulativePosition() -> Double {
         guard let nodeTime = node.lastRenderTime,
               let playerTime = node.playerTime(forNodeTime: nodeTime),
-              playerTime.sampleRate > 0 else { return }
-        position = Double(playerTime.sampleTime) / playerTime.sampleRate
+              playerTime.sampleRate > 0 else { return positionBase }
+        return Double(playerTime.sampleTime) / playerTime.sampleRate
     }
 
     private func startTicker() {

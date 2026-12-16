@@ -11,7 +11,7 @@ enum AudioEngineStatus: Equatable {
         switch self {
         case .stopped: return "未启动"
         case .running: return "正在运行"
-        case .failed(let message): return "错误：\(message)"
+        case .failed(let message): return message
         }
     }
 }
@@ -53,6 +53,10 @@ final class AudioEngineManager: ObservableObject {
     @Published private(set) var inputFormatText = ""
     @Published private(set) var outputFormatText = ""
 
+    /// 由上层注入：麦克风是否已授权。未授权时引擎不启动，
+    /// 避免 CoreAudio 抢先弹权限框把权限状态搅乱。
+    var micAuthorizedProvider: (() -> Bool)?
+
     init() {
         engine.attach(mixer.voiceMixer)
         engine.attach(mixer.backingMixer)
@@ -72,6 +76,11 @@ final class AudioEngineManager: ObservableObject {
 
     func start() {
         guard !engine.isRunning else { return }
+
+        if let provider = micAuthorizedProvider, !provider() {
+            status = .failed("需要麦克风权限，请先在「麦克风」区点击「请求麦克风权限」")
+            return
+        }
 
         let outputFormat = engine.outputNode.outputFormat(forBus: 0)
         let inputFormat = engine.inputNode.inputFormat(forBus: 0)

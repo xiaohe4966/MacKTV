@@ -4,6 +4,7 @@ import AppKit
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var settings: AppSettings
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ScrollView {
@@ -23,7 +24,13 @@ struct ContentView: View {
             // 上次退出时监听是开的：onChange 不会触发，这里补一次状态对齐。
             model.engine.setMonitoring(settings.isMonitoring)
             if settings.isMonitoring {
-                model.engine.start()
+                model.ensureMicrophoneAccess()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                // requestAccess 在已决定过时不会重复弹窗，回调给出的是权威状态。
+                model.ensureMicrophoneAccess()
             }
         }
         .onChange(of: settings.voiceGain) { _, value in model.engine.setVoiceGain(value) }
@@ -31,9 +38,9 @@ struct ContentView: View {
         .onChange(of: settings.masterGain) { _, value in model.engine.setMasterGain(value) }
         .onChange(of: settings.isMonitoring) { _, value in
             model.engine.setMonitoring(value)
-            // 打开监听意味着用户想立刻听到自己，引擎没跑就先拉起来。
+            // 打开监听意味着用户想立刻听到自己，先拿到麦克风权限再启动引擎。
             if value {
-                model.engine.start()
+                model.ensureMicrophoneAccess()
             }
         }
     }
