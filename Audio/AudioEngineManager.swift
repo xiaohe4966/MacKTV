@@ -1,0 +1,215 @@
+import Foundation
+import AVFAudio
+import Combine
+
+enum AudioEngineStatus: Equatable {
+    case stopped
+    case running
+    case failed(String)
+
+    var label: String {
+        switch self {
+        case .stopped: return "未启动"
+        case .running: return "正在运行"
+        case .failed(let message): return "错误：\(message)"
+        }
+    }
+}
+
+enum AudioEngineError: LocalizedError {
+    case noOutputChannel
+    case noInputChannel
+
+    var errorDescription: String? {
+        switch self {
+        case .noOutputChannel:
+            return "系统当前没有可用的音频输出设备，请检查系统声音设置。"
+        case .noInputChannel:
+            return "系统当前没有可用的音频输入设备，请连接麦克风或 USB 声卡后重试。"
+        }
+    }
+}
+
+/// AVAudioEngine 的封装：负责图的搭建、启动停止、音量与电平统计。
+@MainActor
+final class AudioEngineManager: ObservableObject {
+    private let engine = AVAudioEngine()
+    private let mixer = AudioMixer()
+    private let levels = AudioLevelMonitor()
+
+    private var isGraphConfigured = false
+    private var isMicTapInstalled = false
+    private var isOutputTapInstalled = false
+    private var isBackingConnected = false
+    private var isBackingAttached = false
+    private var meterTimer: Timer?
+
+    @Published private(set) var status: AudioEngineStatus = .stopped
+    @Published private(set) var micLevel: Float = 0
+    @Published private(set) var outputLevel: Float = 0
+    @Published private(set) var micPeakDB: Float = -60
+    @Published private(set) var outputPeakDB: Float = -60
+    @Published private(set) var isClipping = false
+    @Published private(set) var inputFormatText = ""
+    @Published private(set) var outputFormatText = ""
+
+    init() {
+        engine.attach(mixer.voiceMixer)
+        engine.attach(mixer.backingMixer)
+        mixer.masterMixer = engine.mainMixerNode
+    }
+
+    var isRunning: Bool { engine.isRunning }
+
+    // MARK: - 音量控制
+
+    func setVoiceGain(_ value: Float) { mixer.voiceGain = value }
+    func setBackingGain(_ value: Float) { mixer.backingGain = value }
+    func setMasterGain(_ value: Float) { mixer.masterGain = value }
+    func setMonitoring(_ enabled: Bool) { mixer.setMonitoring(enabled) }
+
+    // MARK: - 图与生命周期
+
+    func start() {
+        guard !engine.isRunning else { return }
+
+        let outputFormat = engine.outputNode.outputFormat(forBus: 0)
+        let inputFormat = engine.inputNode.inputFormat(forBus: 0)
+
+        guard outputFormat.channelCount > 0 else {
+            fail(AudioEngineError.noOutputChannel)
+            return
+        }
+        guard inputFormat.channelCount > 0 else {
+            fail(AudioEngineError.noInputChannel)
+            return
+        }
+
+        outputFormatText = Self.describe(outputFormat)
+        inputFormatText = Self.describe(inputFormat)
+
+        if !isGraphConfigured {
+            engine.connect(engine.inputNode, to: mixer.voiceMixer, format: inputFormat)
+            engine.connect(mixer.voiceMixer, to: engine.mainMixerNode, format: outputFormat)
+            engine.connect(mixer.backingMixer, to: engine.mainMixerNode, format: outputFormat)
+            isGraphConfigured = true
+        }
+
+        installTaps()
+        engine.mainMixerNode.outputVolume = mixer.masterGain
+
+        engine.prepare()
+        do {
+            try engine.start()
+            status = .running
+            startMeterTimer()
+        } catch {
+            removeTaps()
+            fail(error)
+        }
+    }
+
+    func stop() {
+        if engine.isRunning {
+            engine.stop()
+        }
+        removeTaps()
+        stopMeterTimer()
+        micLevel = 0
+        outputLevel = 0
+        micPeakDB = -60
+        outputPeakDB = -60
+        isClipping = false
+        status = .stopped
+    }
+
+    /// 把伴奏播放器接入混音图。加载新文件时会被再次调用。
+    func connectBacking(node: AVAudioPlayerNode, format: AVAudioFormat) {
+        if !isBackingAttached {
+            engine.attach(node)
+            isBackingAttached = true
+        }
+        if isBackingConnected {
+            engine.disconnectNodeOutput(node)
+        }
+        engine.connect(node, to: mixer.backingMixer, format: format)
+        isBackingConnected = true
+    }
+
+    // MARK: - 电平统计
+
+    private func installTaps() {
+        if !isMicTapInstalled {
+            engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [levels] buffer, _ in
+                levels.processMic(buffer: buffer)
+            }
+            isMicTapInstalled = true
+        }
+        if !isOutputTapInstalled {
+            engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [levels] buffer, _ in
+                levels.processOutput(buffer: buffer)
+            }
+            isOutputTapInstalled = true
+        }
+    }
+
+    private func removeTaps() {
+        if isMicTapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            isMicTapInstalled = false
+        }
+        if isOutputTapInstalled {
+            engine.mainMixerNode.removeTap(onBus: 0)
+            isOutputTapInstalled = false
+        }
+    }
+
+    private func startMeterTimer() {
+        guard meterTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshLevels() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        meterTimer = timer
+    }
+
+    private func stopMeterTimer() {
+        meterTimer?.invalidate()
+        meterTimer = nil
+    }
+
+    private func refreshLevels() {
+        let snapshot = levels.snapshot
+        micLevel = Self.displayLevel(rms: snapshot.micRMS, previous: micLevel)
+        outputLevel = Self.displayLevel(rms: snapshot.outputRMS, previous: outputLevel)
+        micPeakDB = Self.decibels(peak: snapshot.micPeak)
+        outputPeakDB = Self.decibels(peak: snapshot.outputPeak)
+        isClipping = snapshot.isClipping
+    }
+
+    /// 把 RMS 映射到 -60...0 dB 再归一化到 0...1，并做缓慢回落。
+    private static func displayLevel(rms: Float, previous: Float) -> Float {
+        guard rms > 0 else { return max(0, previous - 0.04) }
+        let normalized = (decibels(rms: rms) + 60) / 60
+        return max(min(1, normalized), previous - 0.06)
+    }
+
+    private static func decibels(rms: Float) -> Float {
+        guard rms > 0 else { return -60 }
+        return max(-60, 20 * log10(rms))
+    }
+
+    private static func decibels(peak: Float) -> Float {
+        guard peak > 0 else { return -60 }
+        return max(-60, 20 * log10(peak))
+    }
+
+    private func fail(_ error: Error) {
+        status = .failed(error.localizedDescription)
+    }
+
+    private static func describe(_ format: AVAudioFormat) -> String {
+        let rate = format.sampleRate > 0 ? String(format: "%.0f Hz", format.sampleRate) : "未知采样率"
+        return "\(rate) / \(format.channelCount) 声道"
+    }
+}
